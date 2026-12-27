@@ -11,17 +11,17 @@
     },
     "packages/harmus": {
       "name": "@fumaly/harmus",
-      "version": "0.8.0",
+      "version": "0.9.0",
       "bin": {
         "harmus": "src/bin.ts",
       },
       "dependencies": {
-        "@fumaly/harmus-plugin-sdk": "workspace:0.8.0",
+        "@fumaly/harmus-plugin-sdk": "workspace:0.9.0",
       },
     },
     "packages/harmus-plugin-sdk": {
       "name": "@fumaly/harmus-plugin-sdk",
-      "version": "0.8.0",
+      "version": "0.9.0",
     },
   },
   "packages": {

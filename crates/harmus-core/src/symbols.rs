@@ -112,8 +112,9 @@ pub fn definitions_in(path: &Path, text: &str) -> Vec<String> {
         .find(|(i, _)| *i == lang_index)
         .map(|(_, p)| p.as_slice())
         .unwrap_or(&[]);
+    let sanitized = sanitize_source(path, text);
     let mut out = Vec::new();
-    for line in text.lines() {
+    for line in sanitized.lines() {
         for pattern in patterns {
             if let Some(captures) = pattern.captures(line) {
                 if let Some(name) = captures.name("name") {
@@ -127,6 +128,136 @@ pub fn definitions_in(path: &Path, text: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// Replace comment and string-literal contents with spaces, keeping newlines.
+///
+/// Regexes alone cannot tell a declaration from the same text inside a
+/// comment or a string. This small per-language lexical pass makes the
+/// regex-based patterns operate on code only, without pulling in a full
+/// parser or a heavy dependency. It is deliberately approximate: unterminated
+/// constructs degrade to "the rest of the file is code" rather than hiding
+/// declarations.
+pub fn sanitize_source(path: &Path, text: &str) -> String {
+    #[derive(Clone, Copy, PartialEq)]
+    enum State {
+        Code,
+        LineComment,
+        BlockComment,
+        /// String with the given delimiter and whether backslash escapes apply.
+        Str(u8, bool),
+    }
+
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_lowercase();
+    let hash_comments = matches!(ext.as_str(), "py" | "pyi" | "rb" | "sh" | "bash" | "zsh");
+    let c_comments = !hash_comments;
+    let php = ext == "php";
+    let python = matches!(ext.as_str(), "py" | "pyi");
+
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut state = State::Code;
+    let mut i = 0;
+    let mut triple: Option<u8> = None;
+    while i < bytes.len() {
+        let byte = bytes[i];
+        let next = bytes.get(i + 1).copied();
+        match state {
+            State::Code => {
+                if python
+                    && triple.is_none()
+                    && (byte == b'"' || byte == b'\'')
+                    && bytes.get(i + 1) == Some(&byte)
+                    && bytes.get(i + 2) == Some(&byte)
+                {
+                    triple = Some(byte);
+                    out.extend_from_slice(b"   ");
+                    i += 3;
+                    continue;
+                }
+                if let Some(quote) = triple {
+                    if byte == b'\\' && next.is_some() {
+                        out.extend_from_slice(b"  ");
+                        i += 2;
+                        continue;
+                    }
+                    if byte == quote && next == Some(quote) && bytes.get(i + 2) == Some(&quote) {
+                        triple = None;
+                        out.extend_from_slice(b"   ");
+                        i += 3;
+                        continue;
+                    }
+                    out.push(if byte == b'\n' { b'\n' } else { b' ' });
+                    i += 1;
+                    continue;
+                }
+                if c_comments && byte == b'/' && next == Some(b'/') {
+                    state = State::LineComment;
+                    out.extend_from_slice(b"  ");
+                    i += 2;
+                    continue;
+                }
+                if (c_comments || php) && byte == b'/' && next == Some(b'*') {
+                    state = State::BlockComment;
+                    out.extend_from_slice(b"  ");
+                    i += 2;
+                    continue;
+                }
+                if (hash_comments || php) && byte == b'#' {
+                    state = State::LineComment;
+                    out.push(b' ');
+                    i += 1;
+                    continue;
+                }
+                if byte == b'"' || byte == b'\'' || (byte == b'`' && c_comments) {
+                    state = State::Str(byte, true);
+                    out.push(b' ');
+                    i += 1;
+                    continue;
+                }
+                out.push(byte);
+                i += 1;
+            }
+            State::LineComment => {
+                if byte == b'\n' {
+                    state = State::Code;
+                    out.push(b'\n');
+                } else {
+                    out.push(b' ');
+                }
+                i += 1;
+            }
+            State::BlockComment => {
+                if byte == b'*' && next == Some(b'/') {
+                    state = State::Code;
+                    out.extend_from_slice(b"  ");
+                    i += 2;
+                    continue;
+                }
+                out.push(if byte == b'\n' { b'\n' } else { b' ' });
+                i += 1;
+            }
+            State::Str(quote, escaped) => {
+                if escaped && byte == b'\\' && next.is_some() {
+                    out.extend_from_slice(b"  ");
+                    i += 2;
+                    continue;
+                }
+                if byte == quote {
+                    state = State::Code;
+                }
+                out.push(if byte == b'\n' { b'\n' } else { b' ' });
+                i += 1;
+            }
+        }
+    }
+    // The transformation only writes ASCII or original bytes, so this cannot
+    // fail in practice; fall back to the original text rather than panicking.
+    String::from_utf8(out).unwrap_or_else(|_| text.to_string())
 }
 
 const KEYWORDS: &[&str] = &[
@@ -173,10 +304,13 @@ pub fn search(root: &Path, query: &str, references: bool, max: usize) -> Vec<Sym
             .map(|(_, p)| p.as_slice())
             .unwrap_or(&[]);
         let path = rel.to_string_lossy().to_string();
-        for (index, line) in text.lines().enumerate() {
+        let sanitized = sanitize_source(&rel, &text);
+        let original_lines: Vec<&str> = text.lines().collect();
+        for (index, line) in sanitized.lines().enumerate() {
             if hits.len() >= max {
                 break;
             }
+            let display = original_lines.get(index).copied().unwrap_or(line);
             let mut is_definition = false;
             for pattern in patterns {
                 if let Some(captures) = pattern.captures(line) {
@@ -191,7 +325,7 @@ pub fn search(root: &Path, query: &str, references: bool, max: usize) -> Vec<Sym
                     path: path.clone(),
                     line: index as u64 + 1,
                     kind: "definition",
-                    text: line.trim().chars().take(200).collect(),
+                    text: display.trim().chars().take(200).collect(),
                 });
                 continue;
             }
@@ -200,7 +334,7 @@ pub fn search(root: &Path, query: &str, references: bool, max: usize) -> Vec<Sym
                     path: path.clone(),
                     line: index as u64 + 1,
                     kind: "reference",
-                    text: line.trim().chars().take(200).collect(),
+                    text: display.trim().chars().take(200).collect(),
                 });
             }
         }
@@ -271,6 +405,34 @@ mod tests {
     fn empty_query_returns_nothing() {
         let dir = project();
         assert!(search(&dir, "  ", true, 10).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn ignores_declarations_inside_comments_and_strings() {
+        let dir = project();
+        std::fs::write(
+            dir.join("src/commented.rs"),
+            "// pub fn hidden() {}\n/* pub struct Hidden; */\nconst S: &str = \"pub fn hidden_string() {}\";\npub fn visible() {}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/commented.py"),
+            "# def hidden():\nDOC = \"\"\"\ndef hidden_doc():\n\"\"\"\ndef visible_py():\n    pass\n",
+        )
+        .unwrap();
+        let names = definitions_in(Path::new("src/commented.rs"), "// pub fn hidden() {}\n/* pub struct Hidden; */\nconst S: &str = \"pub fn hidden_string() {}\";\npub fn visible() {}\n");
+        assert!(names.contains(&"visible".to_string()), "{names:?}");
+        assert!(!names.contains(&"hidden".to_string()), "{names:?}");
+        assert!(!names.contains(&"hidden_string".to_string()), "{names:?}");
+        let py = std::fs::read_to_string(dir.join("src/commented.py")).unwrap();
+        let py_names = definitions_in(Path::new("src/commented.py"), &py);
+        assert!(py_names.contains(&"visible_py".to_string()), "{py_names:?}");
+        assert!(!py_names.contains(&"hidden".to_string()), "{py_names:?}");
+        assert!(
+            !py_names.contains(&"hidden_doc".to_string()),
+            "{py_names:?}"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

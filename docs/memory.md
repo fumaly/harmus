@@ -30,7 +30,9 @@ diff-friendly and survives manual edits.
 | `source` | Who recorded it: `user`, `agent`, `verify`, a workflow name |
 | `files` | Files the fact refers to |
 | `tags` | Free-form labels |
-| `pinned` | Pinned entries are never expired |
+| `pinned` | Pinned entries are never expired, and `prune` keeps them |
+| `verified_at` | When the fact was last confirmed; `memory verify` refreshes it |
+| `confidence` | `low`, `medium` (default), or `high`; set when recording |
 | `created_at`, `updated_at`, `expires_at` | Timestamps; `expires_at` drives pruning |
 
 ## What is refused
@@ -63,6 +65,7 @@ the `memory` tool:
 | `list` | recent entries |
 | `add` | record an entry, with optional `kind`, `files`, `tags`, `pinned`, `scope` |
 | `forget` | delete an entry by id |
+| `correct` | replace the text of an entry, keeping its id and recording the correction |
 
 ## Inspection and cleanup
 
@@ -70,6 +73,9 @@ the `memory` tool:
 harmus memory                       # everything, with ids and sources
 harmus memory search "cargo test"   # scored matches
 harmus memory add "the TUI reads state through a channel" --kind architecture --scope project
+harmus memory correct m-18f42d6604d9 "the TUI reads state through a channel; never lock across I/O"
+harmus memory verify m-18f42d6604d9
+harmus memory diagnose              # quality report
 harmus memory forget m-18f42d6604d9
 harmus memory prune                 # drop expired, unpinned entries
 ```
@@ -77,6 +83,32 @@ harmus memory prune                 # drop expired, unpinned entries
 `memory prune` removes only entries that have an `expires_at` in the past and
 are not pinned. A restart or a resumed session sees the same store, because it
 is a file in the project.
+
+`memory correct` keeps the id so references in notes and sessions stay valid,
+updates the text, and records a correction timestamp. Use it instead of forget
+plus add when a fact was slightly wrong.
+
+## Quality checks
+
+`harmus memory diagnose` (and `memory::diagnose`) reports five problem classes
+without changing anything:
+
+| Class | Meaning |
+| --- | --- |
+| duplicate | two entries with the same normalized text in one scope |
+| contradiction | entries that assert opposite values for the same subject |
+| stale | entries older than the threshold (90 days by default) and never verified |
+| provenance | entries with no `source`, or an unknown one |
+| secret | entries whose text looks like a credential (legacy records) |
+
+Warnings point at the entry ids. Fix them with `correct`, `verify`, `forget`,
+or `prune`. Memory never overrides the current request or the source code: the
+system prompt presents it as context, and the model is told to prefer what it
+can read in the repository right now.
+
+Every entry is inspectable: `harmus memory --json` includes the text, source,
+files, tags, confidence, verification time, and expiry, so you can see why a
+fact exists and when it was last confirmed.
 
 ## Settings
 

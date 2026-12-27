@@ -292,7 +292,7 @@ fn handle_request(state: &Arc<RpcState>, method: &str, params: &Value) -> Result
                 "agentDir": crate::AGENT_DIR,
                 "globalDir": crate::util::global_agent_dir().to_string_lossy(),
                 "model": model,
-                "capabilities": ["plan", "resume", "compact", "verify", "git", "approvals", "review", "checkpoints", "tasks", "workflows", "skills", "memory", "repo", "routing", "subagents", "agents", "workspaces", "integration", "artifacts", "mcp"],
+                "capabilities": ["plan", "resume", "compact", "verify", "git", "approvals", "review", "checkpoints", "tasks", "workflows", "skills", "memory", "repo", "routing", "subagents", "agents", "workspaces", "integration", "artifacts", "mcp", "evidence"],
             }))
         }
         "ping" => Ok(json!("pong")),
@@ -816,8 +816,16 @@ fn handle_request(state: &Arc<RpcState>, method: &str, params: &Value) -> Result
 
                 let notify_state = Arc::clone(state);
                 let notify_sid = session_id.clone();
+                let tracer = crate::trace::Tracer::start(
+                    &config.project_root,
+                    &notify_sid,
+                    &config.observability,
+                );
                 let mut hooks = AgentHooks {
                     emit: Box::new(move |event: AgentEvent| {
+                        if let Some(tracer) = &tracer {
+                            tracer.record(&event);
+                        }
                         notify_state.notify_event(&notify_sid, event);
                     }),
                     external: external_bridge,
@@ -871,8 +879,16 @@ fn handle_request(state: &Arc<RpcState>, method: &str, params: &Value) -> Result
             let provider = crate::agent::provider_for(&resolved);
             let notify_state = Arc::clone(state);
             let notify_sid = session_id.clone();
+            let tracer = crate::trace::Tracer::start(
+                &config.project_root,
+                &notify_sid,
+                &config.observability,
+            );
             let mut hooks = AgentHooks {
                 emit: Box::new(move |event: AgentEvent| {
+                    if let Some(tracer) = &tracer {
+                        tracer.record(&event);
+                    }
                     notify_state.notify_event(&notify_sid, event);
                 }),
                 external: None,
@@ -1112,7 +1128,30 @@ fn handle_request(state: &Arc<RpcState>, method: &str, params: &Value) -> Result
             let session_id =
                 param_str(params, "sessionId").ok_or("session.verify: missing sessionId")?;
             let session = session_by_id(state, session_id)?;
-            Ok(json!({ "verification": session.verification() }))
+            Ok(json!({
+                "verification": session.verification(),
+                "evidence": session.latest_evidence(),
+            }))
+        }
+        "evidence.latest" => {
+            let Some(session_id) = param_str(params, "sessionId") else {
+                let evidence = state
+                    .sessions
+                    .lock()
+                    .unwrap()
+                    .values()
+                    .next()
+                    .and_then(|session| crate::evidence::latest_any(&session.root));
+                return Ok(json!({ "evidence": evidence }));
+            };
+            let session = session_by_id(state, session_id)?;
+            Ok(json!({ "evidence": session.latest_evidence() }))
+        }
+        "evidence.session" => {
+            let session_id =
+                param_str(params, "sessionId").ok_or("evidence.session: missing sessionId")?;
+            let session = session_by_id(state, session_id)?;
+            Ok(json!({ "records": crate::evidence::load_session(&session.root, &session.id) }))
         }
         "task.begin" => {
             let session_id =

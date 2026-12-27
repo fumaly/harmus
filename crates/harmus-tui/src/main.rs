@@ -515,12 +515,16 @@ enum UiMsg {
     Event(AgentEvent),
     Done(Box<Result<harmus_core::agent::TurnOutcome, String>>),
     PlanDone(Result<Plan, String>),
-    Verification(VerificationReport),
+    Verification {
+        report: VerificationReport,
+        evidence: Option<harmus_core::evidence::VerificationEvidence>,
+    },
     Compacted(Result<Option<harmus_core::compact::CompactionOutcome>, String>),
     Review(Result<harmus_core::review::ReviewReport, String>),
     Workflow(Result<Box<harmus_core::orchestrator::OrchestrationReport>, String>),
     Approval(ApprovalRequest, mpsc::Sender<bool>),
     Entries(Vec<Entry>),
+    Notice(String),
     Resumed(Box<Result<Arc<Session>, String>>),
 }
 
@@ -1119,18 +1123,37 @@ fn pump(cx: &mut Cx<'_>, st: &AppState) {
                     Err(e) => st.ui.error(format!("planning failed: {e}")),
                 }
             }
-            UiMsg::Verification(report) => {
+            UiMsg::Verification { report, evidence } => {
                 if st.ui.discard.get() {
                     st.ui.finish_discard();
                     continue;
                 }
                 st.ui.running.set(false);
                 st.ui.set_activity(None);
+                let body = match &evidence {
+                    Some(evidence) => evidence.render(),
+                    None => report.render(),
+                };
                 st.ui.push(Entry::new(
                     EntryKind::Verification { ok: report.ok },
                     "",
-                    cap_lines(report.render(), 200, "verification output truncated"),
+                    cap_lines(body, 240, "verification output truncated"),
                 ));
+                if let Some(evidence) = evidence {
+                    if evidence.unverified() {
+                        st.ui
+                            .notice("verification ran no checks; the change is unverified");
+                    } else if evidence.ok {
+                        st.ui.info(format!(
+                            "verification passed · {} check(s) · {}",
+                            evidence.checks.len(),
+                            evidence.summary_line()
+                        ));
+                    } else {
+                        st.ui
+                            .error(format!("verification failed · {}", evidence.summary_line()));
+                    }
+                }
             }
             UiMsg::Review(Ok(report)) => {
                 if st.ui.discard.get() {
@@ -1235,6 +1258,10 @@ fn pump(cx: &mut Cx<'_>, st: &AppState) {
                 for entry in entries {
                     st.ui.push(entry);
                 }
+            }
+            UiMsg::Notice(text) => {
+                st.ui.end_background();
+                st.ui.notice(text);
             }
             UiMsg::Resumed(result) => {
                 st.ui.end_background();
@@ -1582,7 +1609,13 @@ fn handle_command(cx: &mut Cx<'_>, st: &AppState, line: String) {
                 "/workspaces — isolated workspaces and integration state",
                 "/artifacts — what the agents reported for this session",
                 "/workflow [list|show|run] — inspect or run an engineering workflow",
-                "/verify — run the project's checks",
+                "/verify — run the project's checks and record evidence",
+                "/evidence — show the latest verification evidence",
+                "/trace — structured timeline of this session's events",
+                "/project — languages, tooling, index, memory, and session overview",
+                "/deliver — prepare a commit proposal (commits need CLI approval)",
+                "/skills [task] — list skills and usage, or recommend one for a task",
+                "/memory [diagnose] — inspect project memory or its quality checks",
                 "/compact — compact the conversation now",
                 "/context — list loaded markdown context files",
                 "/status — session, model, context and token usage",
@@ -1820,6 +1853,153 @@ fn handle_command(cx: &mut Cx<'_>, st: &AppState, line: String) {
                 );
                 schedule(cx.app(), st);
             }
+        }
+        "/project" => {
+            let root = st.config.project_root.clone();
+            let session = st.session.borrow().clone();
+            spawn_report(st.tx.clone(), move || {
+                vec![Entry::new(
+                    EntryKind::Info,
+                    "",
+                    project_report(&root, &session),
+                )]
+            });
+        }
+        "/evidence" => {
+            let session = st.session.borrow().clone();
+            spawn_report(st.tx.clone(), move || match session.latest_evidence() {
+                Some(evidence) => vec![Entry::new(
+                    EntryKind::Verification { ok: evidence.ok },
+                    "",
+                    evidence.render(),
+                )],
+                None => vec![Entry::new(
+                    EntryKind::Info,
+                    "",
+                    "no verification evidence yet — run /verify".to_string(),
+                )],
+            });
+        }
+        "/trace" => {
+            let root = st.config.project_root.clone();
+            let id = st.session.borrow().id.clone();
+            spawn_report(st.tx.clone(), move || {
+                let records = harmus_core::trace::read(&root, &id);
+                let mut body = format!("session: {id}\n");
+                body.push_str(&harmus_core::trace::render(&records));
+                vec![Entry::new(EntryKind::Info, "", body)]
+            });
+        }
+        "/deliver" => {
+            if st.ui.running.get() {
+                st.ui.error("a turn is running — wait for it to finish");
+            } else {
+                let root = st.config.project_root.clone();
+                let session = st.session.borrow().clone();
+                spawn_report(st.tx.clone(), move || {
+                    let paths: Vec<String> = session
+                        .changes()
+                        .into_iter()
+                        .map(|change| {
+                            std::path::Path::new(&change.path)
+                                .strip_prefix(&root)
+                                .map(|path| path.to_string_lossy().to_string())
+                                .unwrap_or(change.path)
+                        })
+                        .collect();
+                    let findings = harmus_core::review::collect_input(&root, false, &paths)
+                        .map(|input| {
+                            harmus_core::review::static_findings_at(Some(&root), &input)
+                                .into_iter()
+                                .filter(|finding| {
+                                    finding.severity == harmus_core::review::Severity::High
+                                })
+                                .count()
+                        })
+                        .unwrap_or(0);
+                    let report = harmus_core::delivery::prepare(&root, &session, &[], findings);
+                    vec![Entry::new(EntryKind::Info, "", report.render())]
+                });
+            }
+        }
+        "/skills" => {
+            let config = st.config.clone();
+            let task = rest.trim().to_string();
+            spawn_report(st.tx.clone(), move || {
+                let catalog = harmus_core::skills::discover(&config.project_root);
+                let mut body = String::new();
+                if task.is_empty() {
+                    body.push_str("Active skills:\n");
+                    for skill in catalog.active() {
+                        body.push_str(&format!("  {}\n", skill.summary_line()));
+                    }
+                    let proposed: Vec<_> = catalog
+                        .skills
+                        .iter()
+                        .filter(|skill| skill.status == harmus_core::skills::SkillStatus::Proposed)
+                        .collect();
+                    if !proposed.is_empty() {
+                        body.push_str("\nAwaiting approval:\n");
+                        for skill in proposed {
+                            body.push_str(&format!("  {}\n", skill.summary_line()));
+                        }
+                    }
+                    body.push_str("\nUsage:\n");
+                    let usage = harmus_core::skills::usage_stats(&config.project_root);
+                    if usage.is_empty() {
+                        body.push_str("  none recorded\n");
+                    }
+                    for (name, stats) in usage.iter().take(10) {
+                        body.push_str(&format!(
+                            "  {:<24} {} use(s), {:.0}% success\n",
+                            name,
+                            stats.uses,
+                            stats.success_rate() * 100.0
+                        ));
+                    }
+                    body.push_str("\nUse /skills <task> to recommend a skill.");
+                } else {
+                    let recommendations = harmus_core::skills::recommend(&catalog, &task, 5);
+                    if recommendations.is_empty() {
+                        body.push_str(&format!("No active skill matches `{task}`."));
+                    }
+                    for recommendation in recommendations {
+                        body.push_str(&format!(
+                            "{} (score {:.0})\n  {}\n  why: {}\n",
+                            recommendation.name,
+                            recommendation.score,
+                            recommendation.description,
+                            recommendation.reason
+                        ));
+                    }
+                }
+                vec![Entry::new(EntryKind::Info, "", body)]
+            });
+        }
+        "/memory" => {
+            let config = st.config.clone();
+            let diagnose = rest.trim() == "diagnose";
+            spawn_report(st.tx.clone(), move || {
+                let mut body = if diagnose {
+                    harmus_core::memory::diagnose(&config.project_root, 90).render()
+                } else {
+                    let entries = harmus_core::memory::index(&config.project_root, 20);
+                    let mut out = format!(
+                        "Project memory: {} entr{}\n",
+                        entries.len(),
+                        if entries.len() == 1 { "y" } else { "ies" }
+                    );
+                    for entry in entries {
+                        out.push_str(&format!("{}\n", entry.index_line()));
+                    }
+                    out.push_str("\nUse /memory diagnose for quality checks.");
+                    out
+                };
+                if body.trim().is_empty() {
+                    body = "No project memory recorded yet.".into();
+                }
+                vec![Entry::new(EntryKind::Info, "", body)]
+            });
         }
         "/verify" => {
             if st.ui.running.get() {
@@ -2877,8 +3057,16 @@ fn spawn_turn(tx: mpsc::Sender<UiMsg>, session: Arc<Session>, config: Config, pr
             )?;
             session.set_context_window(config.context_window_for(&resolved));
             let provider = provider_for(&resolved);
+            let tracer = harmus_core::trace::Tracer::start(
+                &config.project_root,
+                &session.id,
+                &config.observability,
+            );
             let mut hooks = AgentHooks {
                 emit: Box::new(move |event: AgentEvent| {
+                    if let Some(tracer) = &tracer {
+                        tracer.record(&event);
+                    }
                     event_emitter.lock().unwrap().emit(event);
                 }),
                 external: None,
@@ -2920,8 +3108,16 @@ fn spawn_plan(tx: mpsc::Sender<UiMsg>, session: Arc<Session>, config: Config, go
             )?;
             session.set_context_window(config.context_window_for(&resolved));
             let provider = provider_for(&resolved);
+            let tracer = harmus_core::trace::Tracer::start(
+                &config.project_root,
+                &session.id,
+                &config.observability,
+            );
             let mut hooks = AgentHooks {
                 emit: Box::new(move |event: AgentEvent| {
+                    if let Some(tracer) = &tracer {
+                        tracer.record(&event);
+                    }
                     event_emitter.lock().unwrap().emit(event);
                 }),
                 external: None,
@@ -2937,14 +3133,54 @@ fn spawn_plan(tx: mpsc::Sender<UiMsg>, session: Arc<Session>, config: Config, go
 fn spawn_verify(tx: mpsc::Sender<UiMsg>, session: Arc<Session>, config: Config) {
     std::thread::spawn(move || {
         let profile = harmus_core::verify::detect(&session.root, &config.verify);
-        let report = harmus_core::verify::run_verification(
-            &profile,
-            &session.cwd,
-            &session.cancel,
-            Duration::from_secs(config.verify.timeout_secs),
-        );
+        let changed: Vec<String> = session
+            .changes()
+            .into_iter()
+            .map(|change| {
+                std::path::Path::new(&change.path)
+                    .strip_prefix(&session.root)
+                    .map(|path| path.to_string_lossy().to_string())
+                    .unwrap_or(change.path)
+            })
+            .collect();
+        let plan = harmus_core::verify::checks_for_paths(&profile, &changed);
+        let report = if plan.is_empty() {
+            harmus_core::verify::run_verification(
+                &profile,
+                &session.cwd,
+                &session.cancel,
+                Duration::from_secs(config.verify.timeout_secs),
+            )
+        } else {
+            harmus_core::verify::run_check_plan(
+                &plan,
+                &session.cwd,
+                &session.cancel,
+                Duration::from_secs(config.verify.timeout_secs),
+            )
+        };
         session.record_verification(&report);
-        let _ = tx.send(UiMsg::Verification(report));
+        let attempt = session
+            .latest_evidence()
+            .map(|evidence| evidence.attempt + 1)
+            .unwrap_or(1);
+        let evidence = harmus_core::evidence::VerificationEvidence::from_report(
+            &session.id,
+            &report,
+            if plan.is_empty() { None } else { Some(&plan) },
+            &changed,
+            attempt,
+        );
+        let evidence = match session.record_evidence(&evidence) {
+            Ok(()) => Some(evidence),
+            Err(error) => {
+                let _ = tx.send(UiMsg::Notice(format!(
+                    "verification evidence was not saved: {error}"
+                )));
+                None
+            }
+        };
+        let _ = tx.send(UiMsg::Verification { report, evidence });
     });
 }
 
@@ -3024,6 +3260,131 @@ fn spawn_workflow(
         })();
         let _ = tx.send(UiMsg::Workflow(result.map(Box::new)));
     });
+}
+
+fn spawn_report<F>(tx: mpsc::Sender<UiMsg>, work: F)
+where
+    F: FnOnce() -> Vec<Entry> + Send + 'static,
+{
+    std::thread::spawn(move || {
+        let entries = work();
+        let _ = tx.send(UiMsg::Entries(entries));
+    });
+}
+
+fn project_report(root: &std::path::Path, session: &Session) -> String {
+    let overview = harmus_core::repo::overview(root);
+    let diagnostics = harmus_core::index::diagnose(root);
+    let memory = harmus_core::memory::load(root);
+    let catalog = harmus_core::skills::discover(root);
+    let mut out = format!("project: {}\n", root.display());
+    out.push_str(&format!(
+        "  files: {} ({} KB)\n",
+        overview.file_count,
+        overview.total_bytes / 1024
+    ));
+    if !overview.languages.is_empty() {
+        let languages = overview
+            .languages
+            .iter()
+            .take(6)
+            .map(|language| format!("{} ({})", language.name, language.files))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!("  languages: {languages}\n"));
+    }
+    for (label, values) in [
+        ("frameworks", &overview.frameworks),
+        ("build", &overview.build_systems),
+        ("packages", &overview.package_managers),
+        ("tests", &overview.test_roots),
+        ("api", &overview.api_surfaces),
+        ("schema", &overview.schema_files),
+    ] {
+        if !values.is_empty() {
+            out.push_str(&format!("  {label}: {}\n", values.join(", ")));
+        }
+    }
+    if !overview.architecture.is_empty() {
+        out.push_str(&format!(
+            "  architecture: {}\n",
+            overview.architecture.join(" · ")
+        ));
+    }
+    out.push_str(&format!(
+        "  index: {}\n",
+        if diagnostics.present {
+            format!(
+                "v{} · {} file(s) · built {} · {}{}",
+                diagnostics.version.unwrap_or(0),
+                diagnostics.files,
+                diagnostics.built_at,
+                if diagnostics.partial {
+                    "partial · "
+                } else {
+                    ""
+                },
+                if diagnostics.stale.is_empty() && diagnostics.issues.is_empty() {
+                    "current".to_string()
+                } else {
+                    format!(
+                        "{} stale, {} issue(s)",
+                        diagnostics.stale.len(),
+                        diagnostics.issues.len()
+                    )
+                }
+            )
+        } else {
+            "not built (run harmus index)".to_string()
+        }
+    ));
+    let issues = harmus_core::memory::diagnose(root, 90);
+    out.push_str(&format!(
+        "  memory: {} entr{} · {} issue(s)\n",
+        memory.entries.len(),
+        if memory.entries.len() == 1 {
+            "y"
+        } else {
+            "ies"
+        },
+        issues.duplicates.len() + issues.contradictions.len() + issues.stale.len()
+    ));
+    out.push_str(&format!(
+        "  skills: {} active · {} proposed · {} disabled\n",
+        catalog.active().len(),
+        catalog
+            .skills
+            .iter()
+            .filter(|skill| skill.status == harmus_core::skills::SkillStatus::Proposed)
+            .count(),
+        catalog
+            .skills
+            .iter()
+            .filter(|skill| skill.status == harmus_core::skills::SkillStatus::Disabled)
+            .count(),
+    ));
+    out.push_str(&format!(
+        "  session: {} · {} · {} change(s)\n",
+        session.id,
+        session.model_id(),
+        session.changes().len()
+    ));
+    match session.latest_evidence() {
+        Some(evidence) => out.push_str(&format!(
+            "  verification: {} (attempt {}, {})\n",
+            if evidence.unverified() {
+                "NOT RUN"
+            } else if evidence.ok {
+                "passed"
+            } else {
+                "failed"
+            },
+            evidence.attempt,
+            evidence.at
+        )),
+        None => out.push_str("  verification: no evidence yet\n"),
+    }
+    out
 }
 
 fn spawn_git(tx: mpsc::Sender<UiMsg>, cwd: PathBuf) {
@@ -3234,6 +3595,29 @@ mod tests {
             transcript.push(Entry::new(EntryKind::User, "", "hello"));
         }
         ui
+    }
+
+    #[test]
+    fn project_report_summarises_the_workspace() {
+        let dir = std::env::temp_dir().join(format!("harmus-tui-project-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+        std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
+        let session = Arc::new(Session::new(
+            dir.clone(),
+            dir.clone(),
+            "mock/echo".into(),
+            vec![],
+            "sys".into(),
+        ));
+        let report = project_report(&dir, &session);
+        assert!(report.contains("project:"), "{report}");
+        assert!(report.contains("rust"), "{report}");
+        assert!(report.contains("cargo"), "{report}");
+        assert!(report.contains("index: not built"), "{report}");
+        assert!(report.contains("verification: no evidence yet"), "{report}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

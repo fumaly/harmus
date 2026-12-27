@@ -223,6 +223,10 @@ pub struct CommandOutcome {
     pub output: String,
     pub duration_ms: u64,
     pub timed_out: bool,
+    #[serde(default)]
+    pub cancelled: bool,
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 impl CommandOutcome {
@@ -234,6 +238,8 @@ impl CommandOutcome {
             output: outcome.output,
             duration_ms: outcome.duration_ms,
             timed_out: outcome.timed_out,
+            cancelled: outcome.cancelled,
+            truncated: outcome.truncated,
         }
     }
 }
@@ -451,6 +457,8 @@ fn run_commands(
                 output: "cancelled".into(),
                 duration_ms: 0,
                 timed_out: false,
+                cancelled: true,
+                truncated: false,
             });
             break;
         }
@@ -470,6 +478,8 @@ fn run_commands(
                     output: e,
                     duration_ms: 0,
                     timed_out: false,
+                    cancelled: false,
+                    truncated: false,
                 });
                 break;
             }

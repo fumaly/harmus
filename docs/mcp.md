@@ -104,7 +104,11 @@ Directly from a client:
 Subagents inherit the same server set and the same permission rules; they
 cannot relax them.
 
-## Limitations in 0.8.0
+## Limitations
+
+The v0.9.0 audit re-checked the client (lifecycle, discovery, schema
+validation, timeouts, cancellation, permissions, redaction) and changed no
+behaviour: the gaps below are known and unchanged.
 
 - Only the stdio transport is implemented. HTTP/SSE transports are not part of
   this release; the client is structured so a second transport can be added
@@ -113,7 +117,7 @@ cannot relax them.
   implemented. Harmus uses tools only.
 - MCP tool specs are offered to the top-level agent loop (interactive and
   `ask`). Orchestrated workflow tasks and `delegate` subagents do not receive
-  MCP tools in 0.8.0: the approval gate is scoped to one turn and cannot be
+  MCP tools: the approval gate is scoped to one turn and cannot be
   handed to a worker thread, and Harmus will not run an external tool inside a
   subagent without a gate. Threading an owned gate into the orchestrator is the
   next step; until then, use `mcp.call` for a one-off invocation.

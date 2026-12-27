@@ -21,11 +21,24 @@ pub fn cmd_index(args: &[String]) -> i32 {
     if !config.index.enabled {
         eprintln!("# the repository index is disabled (index.enabled = false)");
     }
+    if has_flag(args, "--diagnose") {
+        let diagnostics = harmus_core::index::diagnose(&config.project_root);
+        if has_flag(args, "--json") {
+            println!("{}", json!(diagnostics));
+        } else {
+            print!("{}", diagnostics.render());
+        }
+        return 0;
+    }
     let (index, stats) = harmus_core::index::refresh(
         &config.project_root,
         has_flag(args, "--refresh"),
         config.index.max_files,
     );
+    if has_flag(args, "--inspect") {
+        print!("{}", harmus_core::index::inspect(&index));
+        return 0;
+    }
     if has_flag(args, "--json") {
         println!(
             "{}",
@@ -33,9 +46,11 @@ pub fn cmd_index(args: &[String]) -> i32 {
                 "stats": stats,
                 "files": index.files.len(),
                 "edges": index.edges.len(),
+                "partial": index.partial,
                 "entryPoints": index.entry_points(),
                 "modules": index.modules(),
                 "builtAt": index.built_at,
+                "diagnostics": harmus_core::index::diagnose(&config.project_root),
             })
         );
         return 0;
@@ -112,14 +127,77 @@ pub fn cmd_skills(args: &[String]) -> i32 {
                     println!("     [{}] {}", issue.severity, issue.message);
                 }
             }
+            let catalog_issues = harmus_core::skills::validate_catalog(&catalog);
+            let catalog_issues: Vec<_> = catalog_issues
+                .into_iter()
+                .filter(|issue| issue.is_error())
+                .collect();
+            for issue in &catalog_issues {
+                println!("FAIL [{}] {}", issue.path, issue.message);
+            }
             print_skill_issues(&catalog.issues);
             if has_flag(args, "--json") {
                 println!(
                     "{}",
-                    json!({ "skills": catalog.skills.len(), "failed": failed, "issues": catalog.issues })
+                    json!({
+                        "skills": catalog.skills.len(),
+                        "failed": failed + catalog_issues.len(),
+                        "issues": catalog.issues,
+                        "catalogIssues": catalog_issues,
+                    })
                 );
             }
-            i32::from(failed > 0)
+            i32::from(failed > 0 || !catalog_issues.is_empty())
+        }
+        Some("recommend") => {
+            let task = words.iter().skip(1).cloned().collect::<Vec<_>>().join(" ");
+            let recommendations = harmus_core::skills::recommend(&catalog, &task, 5);
+            if has_flag(args, "--json") {
+                println!("{}", json!({ "recommendations": recommendations }));
+                return 0;
+            }
+            if recommendations.is_empty() {
+                println!("No active skill matches `{task}`.");
+            }
+            for recommendation in recommendations {
+                println!(
+                    "{:<24} {:.0}  {}",
+                    recommendation.name, recommendation.score, recommendation.description
+                );
+                println!("  why: {}", recommendation.reason);
+            }
+            0
+        }
+        Some("usage") => {
+            let usage = harmus_core::skills::usage_stats(&config.project_root);
+            if has_flag(args, "--json") {
+                println!("{}", json!(usage));
+                return 0;
+            }
+            if usage.is_empty() {
+                println!("No skill usage recorded yet.");
+                return 0;
+            }
+            println!(
+                "{:<24} {:>4} {:>9} {:>9} LAST USED",
+                "NAME", "USES", "SUCCESS", "AVG MS"
+            );
+            for (name, stats) in usage {
+                let average = if stats.uses == 0 {
+                    0
+                } else {
+                    stats.total_ms / stats.uses as u64
+                };
+                println!(
+                    "{:<24} {:>4} {:>8.0}% {:>9} {}",
+                    name,
+                    stats.uses,
+                    stats.success_rate() * 100.0,
+                    average,
+                    stats.last_used
+                );
+            }
+            0
         }
         Some("show") => {
             let Some(name) = words.get(1) else {
@@ -176,7 +254,7 @@ pub fn cmd_skills(args: &[String]) -> i32 {
         }
         Some(other) => {
             eprintln!(
-                "harmus-core skills: unknown subcommand `{other}` (list, show, validate, approve, enable, disable)"
+                "harmus-core skills: unknown subcommand `{other}` (list, show, validate, recommend, usage, approve, enable, disable)"
             );
             2
         }
@@ -184,7 +262,7 @@ pub fn cmd_skills(args: &[String]) -> i32 {
 }
 
 pub fn cmd_memory(args: &[String]) -> i32 {
-    const FLAGS: &[&str] = &["--cwd", "--kind", "--scope"];
+    const FLAGS: &[&str] = &["--cwd", "--kind", "--scope", "--confidence", "--stale-days"];
     let cwd = cwd_arg(args);
     let config = Config::load(&cwd);
     let root = &config.project_root;
@@ -280,6 +358,60 @@ pub fn cmd_memory(args: &[String]) -> i32 {
                 }
             }
         }
+        Some("correct") => {
+            let Some(id) = words.get(1) else {
+                eprintln!("usage: harmus-core memory correct <id> <new text> [--confidence low|medium|high]");
+                return 2;
+            };
+            let text = words.iter().skip(2).cloned().collect::<Vec<_>>().join(" ");
+            let confidence = flag_value(args, "--confidence");
+            match harmus_core::memory::correct(root, id, &text, "user", confidence.as_deref()) {
+                Ok(entry) => {
+                    println!("corrected {}", entry.id);
+                    0
+                }
+                Err(error) => {
+                    eprintln!("# {error}");
+                    1
+                }
+            }
+        }
+        Some("verify") => {
+            let Some(id) = words.get(1) else {
+                eprintln!("usage: harmus-core memory verify <id>");
+                return 2;
+            };
+            match harmus_core::memory::mark_verified(root, id) {
+                Ok(entry) => {
+                    println!(
+                        "verified {} at {}",
+                        entry.id,
+                        entry.verified_at.unwrap_or_default()
+                    );
+                    0
+                }
+                Err(error) => {
+                    eprintln!("# {error}");
+                    1
+                }
+            }
+        }
+        Some("diagnose") => {
+            let stale_days = flag_value(args, "--stale-days")
+                .and_then(|value| value.parse::<u64>().ok())
+                .unwrap_or(90);
+            let diagnostics = harmus_core::memory::diagnose(root, stale_days);
+            if has_flag(args, "--json") {
+                println!("{}", json!(diagnostics));
+            } else {
+                print!("{}", diagnostics.render());
+            }
+            if diagnostics.secret_shaped.is_empty() {
+                0
+            } else {
+                1
+            }
+        }
         Some("prune") => {
             let removed = harmus_core::memory::prune_expired(root);
             println!(
@@ -290,7 +422,7 @@ pub fn cmd_memory(args: &[String]) -> i32 {
         }
         Some(other) => {
             eprintln!(
-                "harmus-core memory: unknown subcommand `{other}` (list, search, add, forget, prune)"
+                "harmus-core memory: unknown subcommand `{other}` (list, search, add, correct, verify, diagnose, forget, prune)"
             );
             2
         }
@@ -907,5 +1039,130 @@ pub fn cmd_autonomy(args: &[String]) -> i32 {
         if config.confirm_bash { "on" } else { "off" }
     );
     println!("  publishing (commit, push, merge, tag, PR): always requires approval");
+    0
+}
+
+pub fn cmd_deliver(args: &[String]) -> i32 {
+    const FLAGS: &[&str] = &[
+        "--cwd",
+        "--message",
+        "--json",
+        "--commit",
+        "--yes",
+        "--review",
+    ];
+    let cwd = cwd_arg(args);
+    let config = Config::load(&cwd);
+    let root = config.project_root.clone();
+    let mut paths = positional(args, FLAGS);
+    if paths.is_empty() {
+        match harmus_core::git::status(&root) {
+            Ok(status) => {
+                paths = status
+                    .into_iter()
+                    .map(|entry| entry.path)
+                    .filter(|path| !path.starts_with(".harmus/"))
+                    .collect();
+            }
+            Err(error) => {
+                eprintln!("# deliver: cannot read the working tree: {error}");
+                return 2;
+            }
+        }
+    }
+    let evidence = harmus_core::evidence::latest_any(&root);
+    let review_findings = if has_flag(args, "--review") {
+        match harmus_core::review::collect_input(&root, false, &paths) {
+            Ok(input) => harmus_core::review::static_findings_at(Some(&root), &input)
+                .into_iter()
+                .filter(|finding| finding.severity == harmus_core::review::Severity::High)
+                .count(),
+            Err(error) => {
+                eprintln!("# deliver: review could not run: {error}");
+                return 2;
+            }
+        }
+    } else {
+        0
+    };
+    let goal = flag_value(args, "--message").unwrap_or_default();
+    let mut report =
+        harmus_core::delivery::prepare_with(&root, &paths, &[], evidence, review_findings, &goal);
+    let message = if goal.is_empty() {
+        report.commit_message.clone()
+    } else {
+        goal
+    };
+    let wants_commit = has_flag(args, "--commit");
+    let approved = has_flag(args, "--yes");
+    if has_flag(args, "--json") && !wants_commit {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).unwrap_or_default()
+        );
+        return 0;
+    }
+    print!("{}", report.render());
+    if !wants_commit {
+        return 0;
+    }
+    if !approved {
+        eprintln!("# deliver: committing needs explicit approval; re-run with --commit --yes");
+        return 2;
+    }
+    match harmus_core::delivery::commit(&root, &mut report, &message, false) {
+        Ok(info) => {
+            if has_flag(args, "--json") {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&info).unwrap_or_default()
+                );
+            } else {
+                println!(
+                    "committed {} ({} file(s)); nothing was pushed",
+                    info.short_sha,
+                    info.files.len()
+                );
+            }
+            0
+        }
+        Err(error) => {
+            eprintln!("# deliver: {error}");
+            2
+        }
+    }
+}
+
+pub fn cmd_trace(args: &[String]) -> i32 {
+    let cwd = cwd_arg(args);
+    let config = Config::load(&cwd);
+    let session_id = flag_value(args, "--session").or_else(|| {
+        harmus_core::session::list_sessions(&config.project_root)
+            .into_iter()
+            .next()
+            .map(|summary| summary.id)
+    });
+    let Some(session_id) = session_id else {
+        eprintln!("# no sessions yet; run a request first");
+        return 1;
+    };
+    let records = harmus_core::trace::read(&config.project_root, &session_id);
+    if has_flag(args, "--json") {
+        println!(
+            "{}",
+            json!({
+                "session": session_id,
+                "summary": harmus_core::trace::summarize(&records),
+                "events": records,
+            })
+        );
+        return 0;
+    }
+    if records.is_empty() {
+        println!("No trace recorded for session {session_id}.");
+        return 0;
+    }
+    println!("session: {session_id}");
+    print!("{}", harmus_core::trace::render(&records));
     0
 }

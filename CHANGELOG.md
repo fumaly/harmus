@@ -8,6 +8,66 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 Nothing yet.
 
+## [0.9.0] - 2026-12-27
+
+Verified engineering loop: durable verification evidence, bounded repair,
+delivery proposals, memory and skill quality controls, and an inspectable
+execution trace. See [docs/releases/v0.9.0.md](docs/releases/v0.9.0.md) for
+testing evidence and [docs/releases/v0.9.0-audit.md](docs/releases/v0.9.0-audit.md)
+for the baseline audit.
+
+### Added
+
+- `evidence.rs`: one structured record per verification attempt with session,
+  attempt, timestamp, duration, checks (command, exit code, duration, kind,
+  redacted output excerpt), files covered and changed, run plan, and the
+  `unverified` flag. Records are persisted by automatic verification, the
+  `verify` tool, and `harmus verify`
+- `harmus evidence [--session <id>] [--json]` and the RPC `evidence` method
+- `repair.rs` and `harmus verify --repair [--max-attempts n]`: bounded repair
+  driven by the failure output, with repeat detection, a wall-clock budget,
+  escalation reasons, and a diff guard that refuses repairs which remove tests
+  or assertions or add skip markers. Reuses the existing agent loop
+- `delivery.rs` and `harmus deliver [paths…] [--commit --yes] [--review]
+  [--json]`: working-tree inspection, diffstat, verification coverage check,
+  review-finding count, deterministic commit-message proposal, and a commit
+  that requires approval and never stages unrelated or pre-existing changes.
+  Nothing is pushed
+- `memory correct|verify|prune|diagnose`, plus `verifiedAt`, `confidence`,
+  `pinned`, and `expiresAt` on entries. `diagnose` reports duplicates,
+  contradictions, stale entries, missing provenance, and legacy
+  credential-shaped values
+- `skills recommend <task>` and `skills usage`; catalog-wide validation for
+  missing dependencies, dependency cycles, and duplicate names; execution
+  tracking with success rate
+- `security-investigation` and `release-delivery` built-in workflows
+- `trace.rs` and `harmus trace [--session <id>] [--json]`: per-session JSONL
+  timeline of turns, tool calls with duration and outcome, usage, tasks,
+  subagents, workflows, verification, compaction, and notices, with secret
+  redaction, truncation, and rotation. `observability.enabled` and
+  `observability.maxBytes` control it
+- TUI commands `/project`, `/evidence`, `/trace`, `/deliver`, `/skills [task]`,
+  and `/memory [diagnose]`, all running off the UI thread
+
+### Changed
+
+- `harmus verify` accepts paths, `--repair`, `--max-attempts`, `--model`, and
+  `--json`; verification coverage is derived from the evidence record
+- `workflow::validate` rejects dependency cycles and malformed versions
+- Import extraction resolves JVM packages, C# namespaces, PHP namespaces, Ruby
+  `require_relative`, and local C/C++ includes
+- Symbol search ignores comments and string literals
+- `index --inspect` and `index --diagnose`; partial indexes are marked; stats
+  report parsed and reused files
+
+### Fixed
+
+- Warm index runs reuse unchanged files and reparse changed files
+- Corrupt and version-mismatched indexes are detected and rebuilt
+- `deliver` read the wrong status field and could miss deletions; it also
+  ignored the session goal
+- Memory rendering misformatted entries without provenance
+
 ## [0.8.0] - 2026-12-26
 
 Multi-agent orchestration, isolated parallel execution, and external tools.
@@ -685,3 +745,4 @@ Initial release.
 - `SECURITY.md`, `CONTRIBUTING.md`, and `AGENTS.md`
 
 [0.1.0]: https://github.com/Fumaly/harmus/releases/tag/v0.1.0
+[0.9.0]: https://github.com/Fumaly/harmus/releases/tag/v0.9.0

@@ -1256,6 +1256,20 @@ fn verify_if_needed(
         std::time::Duration::from_secs(config.verify.timeout_secs.clamp(10, 86_400)),
     );
     session.record_verification(&report);
+    let attempt = session
+        .latest_evidence()
+        .map(|evidence| evidence.attempt + 1)
+        .unwrap_or(1);
+    let evidence = crate::evidence::VerificationEvidence::from_report(
+        &session.id,
+        &report,
+        Some(&plan),
+        &changed,
+        attempt,
+    );
+    if let Err(error) = session.record_evidence(&evidence) {
+        eprintln!("# verification evidence was not saved: {error}");
+    }
     Some(report)
 }
 

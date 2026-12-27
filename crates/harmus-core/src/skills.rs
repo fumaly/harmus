@@ -92,6 +92,9 @@ pub struct Skill {
     pub min_harmus: String,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Other skills this procedure builds on.
+    #[serde(default)]
+    pub dependencies: Vec<String>,
     /// Skill instructions (Markdown).
     pub body: String,
     pub path: String,
@@ -393,6 +396,7 @@ pub fn parse_skill(path: &Path, scope: SkillScope, text: &str) -> Result<Skill, 
         permissions: list(&meta, "permissions"),
         min_harmus: meta.get("min_harmus").cloned().unwrap_or_default(),
         tags: list(&meta, "tags"),
+        dependencies: list(&meta, "dependencies"),
         body: body.trim().to_string(),
         path: path.to_string_lossy().to_string(),
         structured,
@@ -867,6 +871,348 @@ mod tests {
         let catalog = discover(&root);
         let text = activate(&catalog, "needs").unwrap();
         assert!(text.contains("not available"), "{text}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+/// Catalog-level validation: dependency existence, cycles, and duplicate
+/// names across scopes.
+pub fn validate_catalog(catalog: &SkillCatalog) -> Vec<SkillIssue> {
+    let mut issues = Vec::new();
+    let lookup = |name: &str| catalog.find(name);
+    let mut seen: std::collections::BTreeMap<&str, &str> = std::collections::BTreeMap::new();
+    for skill in &catalog.skills {
+        let path = Path::new(&skill.path);
+        if let Some(previous) = seen.insert(skill.name.as_str(), &skill.path) {
+            issues.push(SkillIssue::warning(
+                path,
+                format!(
+                    "skill `{}` is also defined at {}; the later definition wins",
+                    skill.name, previous
+                ),
+            ));
+        }
+        for dependency in &skill.dependencies {
+            if dependency == &skill.name {
+                issues.push(SkillIssue::error(
+                    path,
+                    format!("skill `{}` depends on itself", skill.name),
+                ));
+                continue;
+            }
+            match lookup(dependency) {
+                None => issues.push(SkillIssue::error(
+                    path,
+                    format!("skill depends on `{dependency}`, which does not exist"),
+                )),
+                Some(target) if target.status != SkillStatus::Active => {
+                    issues.push(SkillIssue::warning(
+                        path,
+                        format!(
+                            "skill depends on `{dependency}`, which is {} and will not load",
+                            target.status.as_str()
+                        ),
+                    ))
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    // Depth-first cycle detection.
+    let mut visiting: Vec<String> = Vec::new();
+    let mut done: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for skill in &catalog.skills {
+        visit(&skill.name, catalog, &mut visiting, &mut done, &mut issues);
+    }
+    issues
+}
+
+fn visit(
+    name: &str,
+    catalog: &SkillCatalog,
+    visiting: &mut Vec<String>,
+    done: &mut std::collections::BTreeSet<String>,
+    issues: &mut Vec<SkillIssue>,
+) {
+    if done.contains(name) {
+        return;
+    }
+    if visiting.iter().any(|item| item == name) {
+        let cycle = visiting
+            .iter()
+            .skip_while(|item| item.as_str() != name)
+            .cloned()
+            .chain(std::iter::once(name.to_string()))
+            .collect::<Vec<_>>()
+            .join(" -> ");
+        if let Some(skill) = catalog.find(name) {
+            issues.push(SkillIssue::error(
+                Path::new(&skill.path),
+                format!("dependency cycle: {cycle}"),
+            ));
+        }
+        return;
+    }
+    let Some(skill) = catalog.find(name) else {
+        return;
+    };
+    visiting.push(name.to_string());
+    for dependency in &skill.dependencies {
+        visit(dependency, catalog, visiting, done, issues);
+    }
+    visiting.pop();
+    done.insert(name.to_string());
+}
+
+/// Record one use of a skill. Failures to write are reported to the caller.
+pub fn record_use(
+    root: &Path,
+    name: &str,
+    session: &str,
+    ok: bool,
+    duration_ms: u64,
+) -> Result<(), String> {
+    let dir = root.join(crate::AGENT_DIR).join("skills");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let path = dir.join("usage.jsonl");
+    let record = serde_json::json!({
+        "name": name,
+        "session": session,
+        "ok": ok,
+        "durationMs": duration_ms,
+        "at": crate::util::timestamp_iso(),
+    });
+    let mut line = serde_json::to_string(&record).map_err(|e| format!("skill usage: {e}"))?;
+    line.push('\n');
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    file.write_all(line.as_bytes())
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+/// Aggregated usage for one skill.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillUsage {
+    pub uses: usize,
+    pub successes: usize,
+    pub failures: usize,
+    pub total_ms: u64,
+    pub last_used: String,
+}
+
+impl SkillUsage {
+    pub fn success_rate(&self) -> f64 {
+        if self.uses == 0 {
+            0.0
+        } else {
+            self.successes as f64 / self.uses as f64
+        }
+    }
+}
+
+/// Read the usage log, aggregated by skill name.
+pub fn usage_stats(root: &Path) -> std::collections::BTreeMap<String, SkillUsage> {
+    let mut stats: std::collections::BTreeMap<String, SkillUsage> =
+        std::collections::BTreeMap::new();
+    let Ok(text) = std::fs::read_to_string(
+        root.join(crate::AGENT_DIR)
+            .join("skills")
+            .join("usage.jsonl"),
+    ) else {
+        return stats;
+    };
+    for line in text.lines() {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let Some(name) = value.get("name").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let entry = stats.entry(name.to_string()).or_default();
+        entry.uses += 1;
+        if value.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+            entry.successes += 1;
+        } else {
+            entry.failures += 1;
+        }
+        entry.total_ms += value
+            .get("durationMs")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        if let Some(at) = value.get("at").and_then(|v| v.as_str()) {
+            entry.last_used = at.to_string();
+        }
+    }
+    stats
+}
+
+/// A skill suggestion with the reason it matched.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillRecommendation {
+    pub name: String,
+    pub description: String,
+    pub score: f64,
+    pub reason: String,
+}
+
+/// Rank active skills for a task description: tag, `applies_to`, and
+/// description overlap. Proposed, disabled, and dependency-broken skills are
+/// never recommended.
+pub fn recommend(catalog: &SkillCatalog, task: &str, limit: usize) -> Vec<SkillRecommendation> {
+    let wanted = words(task);
+    let issues = validate_catalog(catalog);
+    let broken: std::collections::BTreeSet<String> = issues
+        .iter()
+        .filter(|issue| issue.is_error())
+        .filter_map(|issue| {
+            catalog
+                .skills
+                .iter()
+                .find(|skill| issue.path == skill.path)
+                .map(|skill| skill.name.clone())
+        })
+        .collect();
+    let mut out: Vec<SkillRecommendation> = catalog
+        .skills
+        .iter()
+        .filter(|skill| skill.status == SkillStatus::Active && !broken.contains(&skill.name))
+        .filter_map(|skill| {
+            let tags = words(&skill.tags.join(" "));
+            let applies = words(&skill.applies_to.join(" "));
+            let description = words(&format!("{} {}", skill.name, skill.description));
+            let tag_hits = wanted.intersection(&tags).count();
+            let applies_hits = wanted.intersection(&applies).count();
+            let description_hits = wanted.intersection(&description).count();
+            let score = tag_hits as f64 * 3.0 + applies_hits as f64 * 2.0 + description_hits as f64;
+            if score <= 0.0 {
+                return None;
+            }
+            let mut reason = Vec::new();
+            if tag_hits > 0 {
+                reason.push(format!("matches {tag_hits} tag(s)"));
+            }
+            if applies_hits > 0 {
+                reason.push(format!("applies to {applies_hits} mentioned area(s)"));
+            }
+            if description_hits > 0 {
+                reason.push(format!("{description_hits} description term(s) match"));
+            }
+            Some(SkillRecommendation {
+                name: skill.name.clone(),
+                description: skill.description.clone(),
+                score,
+                reason: reason.join(", "),
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    out.truncate(limit.max(1));
+    out
+}
+
+fn words(text: &str) -> std::collections::BTreeSet<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| word.len() > 2)
+        .map(str::to_string)
+        .collect()
+}
+
+#[cfg(test)]
+mod quality_tests {
+    use super::*;
+
+    fn root() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("harmus-skill-q-{}", crate::util::short_id()));
+        std::fs::create_dir_all(dir.join(".harmus/skills")).unwrap();
+        dir
+    }
+
+    fn write_skill(root: &Path, name: &str, header: &str) {
+        std::fs::write(
+            root.join(".harmus/skills").join(format!("{name}.md")),
+            format!("---\nname: {name}\n{header}\n---\n\nProcedure for {name}.\n"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn validates_dependencies_and_cycles() {
+        let root = root();
+        write_skill(&root, "base", "description: base procedure");
+        write_skill(
+            &root,
+            "uses-base",
+            "description: builds on base\ndependencies: [base]",
+        );
+        write_skill(
+            &root,
+            "missing-dep",
+            "description: broken\ndependencies: [nope]",
+        );
+        let catalog = discover(&root);
+        let issues = validate_catalog(&catalog);
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.message.contains("`nope`") && issue.is_error()),
+            "{issues:?}"
+        );
+
+        write_skill(&root, "a", "description: a\ndependencies: [b]");
+        write_skill(&root, "b", "description: b\ndependencies: [a]");
+        let catalog = discover(&root);
+        let issues = validate_catalog(&catalog);
+        assert!(
+            issues.iter().any(|issue| issue.message.contains("cycle")),
+            "{issues:?}"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn recommends_relevant_active_skills_only() {
+        let root = root();
+        write_skill(
+            &root,
+            "rust-testing",
+            "description: run rust tests\ntags: [rust]\napplies_to: [cargo]",
+        );
+        std::fs::write(
+            root.join(".harmus/skills/proposed.md"),
+            "---\nname: rust-proposed\ndescription: rust tests draft\nstatus: proposed\ntags: [rust]\n---\n",
+        )
+        .unwrap();
+        let catalog = discover(&root);
+        let recommendations = recommend(&catalog, "add a rust test for the parser", 5);
+        assert_eq!(recommendations.len(), 1, "{recommendations:?}");
+        assert_eq!(recommendations[0].name, "rust-testing");
+        assert!(recommendations[0].reason.contains("tag"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn usage_aggregates_success_and_failure() {
+        let root = root();
+        record_use(&root, "a", "s1", true, 10).unwrap();
+        record_use(&root, "a", "s1", false, 20).unwrap();
+        record_use(&root, "b", "s2", true, 5).unwrap();
+        let stats = usage_stats(&root);
+        assert_eq!(stats["a"].uses, 2);
+        assert_eq!(stats["a"].successes, 1);
+        assert_eq!(stats["a"].failures, 1);
+        assert!(stats["a"].success_rate() < 1.0);
+        assert_eq!(stats["b"].total_ms, 5);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

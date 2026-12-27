@@ -284,6 +284,8 @@ workflow with the same name replaces the built-in.
 | `code-review` | inspect → defects → security → prioritized report |
 | `test-generation` | inspect → gaps → generate → run → report |
 | `documentation` | inspect → plan → write → validate |
+| `security-investigation` | threat model → scan → confirm → remediate → review → report |
+| `release-delivery` | inspect working tree → verify → review → propose |
 
 A workflow step names an `id`, `title`, `agent`, optional `objective`,
 `dependsOn`, `files`, and `verification`. Running a workflow converts it to
@@ -311,6 +313,11 @@ Workflows that change files require `subagents.enabled` and
 `subagents.allowImplementation`. A workflow starts only with approval
 (`--yes` or `workflows.requireApproval = false`).
 
+Before a plan is created, `workflow::validate` checks the definition: unique
+ids, known agent roles, known dependencies, no self-dependency, no dependency
+cycle, and a numeric dot version. A cycle or a dangling dependency is rejected
+with the offending step, so a broken workflow never starts half-way.
+
 ## Review gate
 
 A completed write task can get an independent review pass that receives the
@@ -335,6 +342,13 @@ unknown file type runs the project's compile, lint, and test commands.
 Integration optionally re-runs the project checks over the integrated paths
 (`integrationVerify`), and a failed check is reported rather than assumed
 away.
+
+Every check run that the parent or `harmus verify` performs is recorded as
+evidence (`evidence.rs`): commands, exit codes, durations, covered and changed
+files. A result validated on the agent's word is not the same as a recorded
+check, and delivery only accepts the latter. Repair (`verify --repair`) reuses
+the same task and agent machinery, bounded by `repair.maxAttempts`,
+`repair.timeBudgetSecs`, and repeat detection.
 
 ## JSON-RPC methods
 

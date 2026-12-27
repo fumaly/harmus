@@ -71,7 +71,11 @@ Reports we are especially interested in:
 - **Keep autonomy conservative.** `supervised` (the default) asks before destructive commands and always before publishing. `assisted` asks before every change; `trusted` still asks before publishing. Check the active policy with `harmus autonomy` and see [docs/autonomy.md](docs/autonomy.md).
 - **Review delegated work.** Subagents inherit your approval policy and cannot raise it, but they act on model output. Leave `subagents.enabled` off, and `subagents.allowImplementation` off, until you trust the plans being produced.
 - **Treat skills and memory as input, not authority.** A skill cannot grant permissions, and proposed skills stay inert until activated. Memory refuses credential-shaped text, but review entries with `harmus memory` before sharing a repository.
-- **Audit what ran.** `harmus tasks`, `harmus sessions show <id>`, and the checkpoint list reconstruct every task, tool call, and file change after the fact.
+- **Audit what ran.** `harmus tasks`, `harmus sessions show <id>`, and the checkpoint list reconstruct every task, tool call, and file change after the fact. `harmus evidence` shows what was actually checked, with exit codes, and `harmus trace` shows tool calls and durations.
+- **Verification is evidence, not a claim.** Delivery refuses an unverified tree. A check record that covers a different file set does not count. Review `harmus evidence` before accepting a delivery proposal.
+- **Watch new on-disk state.** v0.9.0 adds `.harmus/verification/` and `.harmus/traces/`. Both redact secret-shaped strings and cap their size, but they still describe what the agent did. Treat them like the session transcript: keep them out of commits and shared archives.
+- **Repair is bounded.** `verify --repair` cannot delete tests or assertions without escalation, cannot exceed its attempt and time budgets, and cannot run a tool the normal loop would refuse.
+- **Commits are explicit.** `harmus deliver --commit --yes` stages only the paths you named and never pushes. Without `--yes` nothing is written; check the proposal first.
 
 ## Third-party components
 

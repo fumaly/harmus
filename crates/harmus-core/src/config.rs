@@ -308,6 +308,24 @@ impl Default for WorkflowSettings {
     }
 }
 
+/// Structured execution trace settings.
+#[derive(Debug, Clone)]
+pub struct ObservabilitySettings {
+    /// Write a per-session JSONL trace under `.harmus/traces/`.
+    pub enabled: bool,
+    /// Rotate the trace file once it exceeds this many bytes.
+    pub max_bytes: u64,
+}
+
+impl Default for ObservabilitySettings {
+    fn default() -> Self {
+        ObservabilitySettings {
+            enabled: true,
+            max_bytes: 8 * 1024 * 1024,
+        }
+    }
+}
+
 /// Merged runtime configuration.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -338,6 +356,10 @@ pub struct Config {
     pub compact_keep_recent: usize,
     /// Verification policy.
     pub verify: VerifySettings,
+    /// Bounded automatic repair after a failed verification.
+    pub repair: crate::repair::RepairSettings,
+    /// Structured execution traces.
+    pub observability: ObservabilitySettings,
     /// Per-task model routing (planning, implementation, review,
     /// summarization). Empty means one model for everything.
     pub routing: RoutingSettings,
@@ -397,6 +419,8 @@ impl Default for Config {
             compact_threshold: DEFAULT_COMPACT_THRESHOLD,
             compact_keep_recent: DEFAULT_COMPACT_KEEP_RECENT,
             verify: VerifySettings::default(),
+            repair: crate::repair::RepairSettings::default(),
+            observability: ObservabilitySettings::default(),
             routing: RoutingSettings::default(),
             subagents: SubagentSettings::default(),
             skills: SkillsSettings::default(),
@@ -1108,6 +1132,28 @@ fn apply_settings(cfg: &mut Config, v: &Value) {
         }
         if let Some(t) = verify.get("timeoutSecs").and_then(Value::as_u64) {
             cfg.verify.timeout_secs = t.clamp(10, 86_400);
+        }
+    }
+    if let Some(observability) = obj.get("observability").and_then(Value::as_object) {
+        if let Some(b) = observability.get("enabled").and_then(Value::as_bool) {
+            cfg.observability.enabled = b;
+        }
+        if let Some(n) = observability.get("maxBytes").and_then(Value::as_u64) {
+            cfg.observability.max_bytes = n.clamp(64 * 1024, 256 * 1024 * 1024);
+        }
+    }
+    if let Some(repair) = obj.get("repair").and_then(Value::as_object) {
+        if let Some(b) = repair.get("enabled").and_then(Value::as_bool) {
+            cfg.repair.enabled = b;
+        }
+        if let Some(n) = repair.get("maxAttempts").and_then(Value::as_u64) {
+            cfg.repair.max_attempts = (n as u32).clamp(0, 5);
+        }
+        if let Some(n) = repair.get("timeBudgetSecs").and_then(Value::as_u64) {
+            cfg.repair.time_budget_secs = n.clamp(30, 86_400);
+        }
+        if let Some(b) = repair.get("stopOnRepeat").and_then(Value::as_bool) {
+            cfg.repair.stop_on_repeat = b;
         }
     }
     if let Some(agents) = obj.get("agents").and_then(Value::as_object) {

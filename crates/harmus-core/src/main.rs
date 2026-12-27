@@ -43,10 +43,13 @@ fn run(args: Vec<String>) -> i32 {
         Some("ask") => cmd_ask(&args[1..]),
         Some("plan") => cmd_plan(&args[1..]),
         Some("verify") => cmd_verify(&args[1..]),
+        Some("evidence") => cmd_evidence(&args[1..]),
+        Some("trace") => cli_extra::cmd_trace(&args[1..]),
         Some("review") => cmd_review(&args[1..]),
         Some("checkpoint") => cmd_checkpoint(&args[1..]),
         Some("map") => cmd_map(&args[1..]),
         Some("index") => cli_extra::cmd_index(&args[1..]),
+        Some("deliver") => cli_extra::cmd_deliver(&args[1..]),
         Some("skills") => cli_extra::cmd_skills(&args[1..]),
         Some("memory") => cli_extra::cmd_memory(&args[1..]),
         Some("tasks") => cli_extra::cmd_tasks(&args[1..]),
@@ -78,20 +81,26 @@ USAGE:
   harmus-core rpc                                  run the stdio JSON-RPC server (used by the harmus CLI)
   harmus-core ask <prompt> [options]               one-shot agent request
   harmus-core plan <goal> [--model id]             produce a plan without changing files
-  harmus-core verify [--cwd <dir>]                 run the project's checks
+  harmus-core verify [paths...] [--repair] [--json]
+                                                   run checks and record evidence; --repair drives bounded fixes
+  harmus-core evidence [--session <id>] [--json]   show recorded verification evidence
+  harmus-core deliver [paths...] [--commit --yes] [--review] [--json]
+                                                   prepare a commit proposal; commit only with approval
+  harmus-core trace [--session <id>] [--json]      show the structured execution trace
   harmus-core review [--staged] [--focus <text>] [paths...]
                                                    review changes without modifying files
   harmus-core checkpoint [list|restore] [--session <id>] [--force]
                                                    inspect or restore agent-generated changes
   harmus-core map [--json]                         repository overview and dependencies
-  harmus-core index [--refresh] [--json]           build or refresh the incremental repository index
+  harmus-core index [--refresh] [--inspect] [--diagnose] [--json]
+                                                   build, inspect, or diagnose the incremental repository index
   harmus-core tasks [list|show|cancel|retry] [--session <id>]
                                                    inspect or change a session's task graph
   harmus-core workflows [list|show|run <name> <goal>] [--yes]
                                                    run a reusable engineering workflow
-  harmus-core skills [list|show|validate|approve|disable|enable]
+  harmus-core skills [list|show|validate|recommend|usage|approve|disable|enable]
                                                    inspect and manage project skills
-  harmus-core memory [list|search|add|forget|prune]
+  harmus-core memory [list|search|add|correct|verify|diagnose|forget|prune]
                                                    inspect and manage project memory
   harmus-core agents [--json]                      list specialized subagent roles and their effective model/limits
   harmus-core workspaces [list|clean] [--json]     inspect or remove isolated task workspaces
@@ -304,15 +313,29 @@ fn cmd_ask(args: &[String]) -> i32 {
     }
 
     let provider = provider_for(&resolved);
+    let tracer =
+        harmus_core::trace::Tracer::start(&config.project_root, &session.id, &config.observability);
+    let tracer_main = tracer.clone();
     let mut hooks = AgentHooks {
-        emit: Box::new(move |event: AgentEvent| print_event(&event, json_mode, false)),
+        emit: Box::new(move |event: AgentEvent| {
+            if let Some(tracer) = &tracer_main {
+                tracer.record(&event);
+            }
+            print_event(&event, json_mode, false);
+        }),
         external: None,
         approve: Some(approval_hook(auto_approve)),
     };
 
     if plan_first {
+        let tracer_plan = tracer.clone();
         let mut planning_hooks = AgentHooks {
-            emit: Box::new(move |event: AgentEvent| print_event(&event, json_mode, true)),
+            emit: Box::new(move |event: AgentEvent| {
+                if let Some(tracer) = &tracer_plan {
+                    tracer.record(&event);
+                }
+                print_event(&event, json_mode, true);
+            }),
             external: None,
             approve: None,
         };
@@ -616,22 +639,172 @@ fn print_session(session: &Session) {
 }
 
 fn cmd_verify(args: &[String]) -> i32 {
+    const FLAGS: &[&str] = &["--cwd", "--model", "--max-attempts", "--repair", "--json"];
     let cwd = harmus_core::util::absolute(&cwd_arg(args));
     let config = Config::load(&cwd);
     let profile = harmus_core::verify::detect(&config.project_root, &config.verify);
-    let cancel = std::sync::atomic::AtomicBool::new(false);
-    let report = harmus_core::verify::run_verification(
-        &profile,
-        &cwd,
-        &cancel,
-        std::time::Duration::from_secs(config.verify.timeout_secs),
-    );
-    print!("{}", report.render());
-    if report.skipped || report.ok {
-        0
+    let positional_paths = positional(args, FLAGS);
+    let files: Vec<String> = if positional_paths.is_empty() {
+        harmus_core::git::status(&config.project_root)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|entry| entry.path)
+            .filter(|path| !path.starts_with(".harmus/"))
+            .collect()
     } else {
-        1
+        positional_paths
+    };
+    let plan = harmus_core::verify::checks_for_paths(&profile, &files);
+    let json_mode = has_flag(args, "--json");
+    let repair_requested = has_flag(args, "--repair") || config.repair.enabled;
+
+    if !repair_requested {
+        let cancel = AtomicBool::new(false);
+        let report = harmus_core::verify::run_check_plan(
+            &plan,
+            &config.project_root,
+            &cancel,
+            std::time::Duration::from_secs(config.verify.timeout_secs),
+        );
+        let session_id = format!("verify-{}", harmus_core::util::timestamp_compact());
+        let evidence = harmus_core::evidence::VerificationEvidence::from_report(
+            &session_id,
+            &report,
+            Some(&plan),
+            &files,
+            1,
+        );
+        if let Err(error) = harmus_core::evidence::record(&config.project_root, &evidence) {
+            eprintln!("# evidence: {error}");
+        }
+        if json_mode {
+            println!(
+                "{}",
+                json!({
+                    "ok": evidence.ok,
+                    "skipped": evidence.unverified(),
+                    "evidence": evidence,
+                    "session": session_id,
+                })
+            );
+        } else {
+            print!("{}", evidence.render());
+        }
+        return if evidence.ok || evidence.unverified() {
+            0
+        } else {
+            1
+        };
     }
+
+    if plan.is_empty() {
+        eprintln!("# verify: no checks apply to the selected files; nothing was run");
+        return 0;
+    }
+    let resolved = match flag_value(args, "--model") {
+        Some(model) => config.resolve_model(Some(&model)),
+        None => config.resolve_task_model(TaskKind::Implementation, None),
+    };
+    let resolved = match resolved {
+        Ok(model) => model,
+        Err(error) => {
+            eprintln!("# verify: {error}");
+            return 2;
+        }
+    };
+    let provider = provider_for(&resolved);
+    let mut settings = config.repair.clone();
+    settings.enabled = true;
+    if let Some(value) = flag_value(args, "--max-attempts") {
+        match value.parse::<u32>() {
+            Ok(attempts) => settings.max_attempts = attempts.clamp(0, 5),
+            Err(_) => {
+                eprintln!("# verify: --max-attempts expects a number");
+                return 2;
+            }
+        }
+    }
+    let session = Arc::new(Session::new(
+        cwd.clone(),
+        config.project_root.clone(),
+        resolved.id(),
+        Vec::new(),
+        "You are repairing a failing build or test check. Diagnose the cause, change code, and never weaken tests.".into(),
+    ));
+    let mut hooks = AgentHooks {
+        emit: Box::new(move |event: AgentEvent| {
+            if !json_mode {
+                print_event(&event, false, false);
+            }
+        }),
+        external: None,
+        approve: Some(approval_hook(false)),
+    };
+    match harmus_core::repair::run(
+        &session,
+        &config,
+        provider.as_ref(),
+        &plan,
+        &files,
+        settings,
+        &[],
+        &mut hooks,
+    ) {
+        Ok(outcome) => {
+            if json_mode {
+                println!(
+                    "{}",
+                    json!({
+                        "ok": outcome.ok,
+                        "escalation": outcome.escalation,
+                        "repairTurns": outcome.repair_turns,
+                        "tokens": outcome.tokens,
+                        "evidence": outcome.evidence,
+                        "session": session.path.to_string_lossy(),
+                    })
+                );
+            } else {
+                print!("{}", outcome.render());
+                eprintln!("# session: {}", session.path.display());
+            }
+            if outcome.ok {
+                0
+            } else {
+                1
+            }
+        }
+        Err(error) => {
+            eprintln!("# verify: {error}");
+            2
+        }
+    }
+}
+
+fn cmd_evidence(args: &[String]) -> i32 {
+    let cwd = harmus_core::util::absolute(&cwd_arg(args));
+    let config = Config::load(&cwd);
+    let json_mode = has_flag(args, "--json");
+    let records = match flag_value(args, "--session") {
+        Some(session) => harmus_core::evidence::load_session(&config.project_root, &session),
+        None => harmus_core::evidence::latest_any(&config.project_root)
+            .into_iter()
+            .collect(),
+    };
+    if json_mode {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&records).unwrap_or_default()
+        );
+        return 0;
+    }
+    if records.is_empty() {
+        println!("No verification evidence yet. Run `harmus verify` first.");
+        return 0;
+    }
+    for record in records {
+        print!("{}", record.render());
+    }
+    0
 }
 
 fn cmd_review(args: &[String]) -> i32 {

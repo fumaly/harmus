@@ -731,6 +731,20 @@ impl Session {
         self.verification.lock().unwrap().clone()
     }
 
+    /// Persist structured evidence for this session. Failures to write are
+    /// returned so the caller can surface them instead of hiding the loss.
+    pub fn record_evidence(
+        &self,
+        evidence: &crate::evidence::VerificationEvidence,
+    ) -> Result<(), String> {
+        crate::evidence::record(&self.root, evidence)
+    }
+
+    /// The most recent recorded evidence for this session, if any.
+    pub fn latest_evidence(&self) -> Option<crate::evidence::VerificationEvidence> {
+        crate::evidence::latest(&self.root, &self.id)
+    }
+
     /// Append one record to the transcript.
     pub fn append_record(&self, record: &Value) {
         let mut guard = self.file.lock().unwrap();
