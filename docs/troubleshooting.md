@@ -90,6 +90,45 @@ infrastructure that could not run (missing toolchain, no test command, network
 failure). Read the reported reason before changing code. A check that could
 not run is not reported as passing.
 
+## Verification passed but delivery refuses it
+
+`harmus evidence` shows the latest record. If it says `unverified`, either no
+check ran or the record covers a different file set. Run
+`harmus verify <paths…>` on the files you changed and check the record again.
+`harmus deliver` refuses to call an unverified tree ready on purpose.
+
+## Repair keeps stopping
+
+`harmus verify --repair` stops on a repeated failure signature, the wall-clock
+budget, the attempt cap, or when no check ran. The message names the reason.
+For an environmental failure (missing tool, no network), fix the environment
+first; raising `repair.maxAttempts` only helps when each attempt can make
+progress. A repair that removes tests or assertions is escalated rather than
+accepted.
+
+## The index looks stale or wrong
+
+```sh
+harmus index --diagnose    # state, version, stale entries, partial marker
+harmus index --inspect     # modules and symbols
+harmus index --refresh     # rebuild from scratch
+```
+
+Deleting `.harmus/index/repo-index.json` is safe; the next run rebuilds it. A
+version mismatch or corrupt file is reported and rebuilt automatically.
+
+## A turn behaved oddly
+
+```sh
+harmus trace                        # latest session timeline
+harmus trace --session <id> --json  # machine-readable
+```
+
+The trace lists turns, tool calls with duration and outcome, usage, task and
+subagent transitions, verification results, and notices. Strings are redacted;
+large payloads are truncated. If tracing is off (`observability.enabled`),
+there is nothing to show.
+
 ## Recovering a change
 
 `harmus checkpoint list` shows snapshots taken before Harmus wrote a file.

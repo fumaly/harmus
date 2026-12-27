@@ -48,15 +48,18 @@ ${accent("COMMANDS")}
   sessions           list/show/search/rename/delete/stats/resume saved sessions
   plugins            list/info/enable/disable/validate/config/create/run
   config             show merged settings; get <key>; set <key> <value>
-  verify             run project checks (cargo, bun, pytest, go test, make)
+  verify             run project checks; --repair drives bounded auto-repair
+  evidence           show recorded verification evidence (--session, --json)
+  trace              structured execution timeline for a session (--session, --json)
+  deliver            prepare a commit proposal; commit only with --commit --yes
   review             review current changes without modifying files
   checkpoint         list or restore agent-generated changes
   map                repository overview: languages, build, tests, entry points
-  index              build or refresh the incremental repository index
+  index              build, inspect (--inspect), or diagnose (--diagnose) the index
   tasks              list/show/cancel/retry a session's task graph
   workflows          list/show/run reusable engineering workflows
-  skills             list/show/validate/approve/disable project skills
-  memory             list/search/add/forget/prune durable project memory
+  skills             list/show/validate/recommend/usage/approve/disable skills
+  memory             list/search/add/correct/verify/diagnose/forget/prune memory
   agents             list specialized subagent roles, models and limits
   workspaces         list isolated task workspaces; clean removes leftovers
   mcp                list configured MCP servers and discovered tools
@@ -128,6 +131,9 @@ async function main(): Promise<number> {
                 }
                 case "map":
                 case "index":
+                case "evidence":
+                case "trace":
+                case "deliver":
                 case "tasks":
                 case "workflows":
                 case "skills":

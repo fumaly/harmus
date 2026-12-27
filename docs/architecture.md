@@ -211,6 +211,33 @@ added, removed, re-scoped, re-prioritized, re-linked, retried, or cancelled,
 with dependency cycles and dangling ids rejected. See
 [orchestration.md](orchestration.md) and [workspaces.md](workspaces.md).
 
+## Verification evidence and repair
+
+`verify::run` produces a `VerificationReport`; `evidence::VerificationEvidence`
+turns it into a durable record under `.harmus/verification/<session>.jsonl`. The
+record carries the check plan, each command with exit code and duration, a
+redacted output excerpt, the files the check run covered, the files changed,
+and whether anything ran at all. Coverage is answered from this record, not
+from a timestamp: a record covering a different file set is `unverified` for
+the current tree.
+
+`repair.rs` is the feedback loop on top of that record. It extracts file:line
+locations and the first meaningful error, decides whether another attempt is
+allowed (attempt cap, repeat detection, time budget), and runs one agent turn
+with a root-cause prompt. After the turn it diffs the working tree and escalates
+if tests or assertions disappeared or skip markers appeared. It reuses the
+agent loop; there is no separate executor.
+
+`delivery.rs` sits above evidence and review: it inspects the working tree,
+checks that evidence covers the changed files, counts blocking review findings,
+builds a deterministic commit message, and refuses to commit when any blocker
+remains. Staging is limited to the paths the caller named.
+
+`trace.rs` subscribes to the same `AgentEvent` stream the TUI renders and
+appends one JSONL record per event to `.harmus/traces/<session>.jsonl`, with
+redaction, truncation, and rotation. It is observational: a failed trace write
+never fails a turn.
+
 ## Workflows
 
 `workflow.rs` stores reusable multi-step procedures as data: a name, version,

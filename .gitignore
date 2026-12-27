@@ -9,6 +9,11 @@ target/
 .harmus/sessions/
 .harmus/cache/
 .harmus/index/
+.harmus/checkpoints/
+.harmus/traces/
+.harmus/verification/
+.harmus/worktrees/
+.harmus/skills/usage.jsonl
 
 # OpenTUI native library is fetched per-platform by scripts/fetch-opentui-native.sh
 crates/opentui-native/

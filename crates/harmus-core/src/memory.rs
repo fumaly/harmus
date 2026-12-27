@@ -116,6 +116,12 @@ pub struct MemoryEntry {
     pub tags: Vec<String>,
     pub created_at: String,
     pub updated_at: String,
+    /// When the fact was last checked against the source code or a user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_at: Option<String>,
+    /// Author-stated confidence: `low`, `medium`, or `high`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<String>,
     #[serde(default)]
     pub pinned: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -139,6 +145,16 @@ impl MemoryEntry {
         }
         if !self.source.is_empty() {
             out.push_str(&format!("\n  source: {}", self.source));
+        }
+        match (&self.confidence, &self.verified_at) {
+            (Some(confidence), Some(verified)) => out.push_str(&format!(
+                "\n  confidence: {confidence} · last verified: {verified}"
+            )),
+            (Some(confidence), None) => {
+                out.push_str(&format!("\n  confidence: {confidence} · never verified"))
+            }
+            (None, Some(verified)) => out.push_str(&format!("\n  last verified: {verified}")),
+            (None, None) => out.push_str(&format!("\n  unverified (recorded {})", self.created_at)),
         }
         out
     }
@@ -340,6 +356,8 @@ pub fn add(
         tags,
         created_at: now.clone(),
         updated_at: now,
+        verified_at: None,
+        confidence: None,
         pinned,
         expires_at,
     };
@@ -696,6 +714,459 @@ mod tests {
         let store = load(&root);
         assert!(store.entries.is_empty());
         assert_eq!(store.issues.len(), 1);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+/// Find one entry by exact id or unique prefix.
+fn resolve<'a>(store: &'a MemoryStore, id: &str) -> Result<&'a MemoryEntry, String> {
+    let id = id.trim();
+    let matches: Vec<&MemoryEntry> = store
+        .entries
+        .iter()
+        .filter(|entry| entry.id == id || entry.id.starts_with(id))
+        .collect();
+    match matches.len() {
+        0 => Err(format!("memory: no entry matching `{id}`")),
+        1 => Ok(matches[0]),
+        _ => Err(format!(
+            "memory: `{id}` matches {} entries; use a longer id prefix",
+            matches.len()
+        )),
+    }
+}
+
+/// Explicitly correct an entry's text. The entry keeps its id, so links and
+/// references stay valid, and the correction is attributed in `source`.
+pub fn correct(
+    root: &Path,
+    id: &str,
+    text: &str,
+    source: &str,
+    confidence: Option<&str>,
+) -> Result<MemoryEntry, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("memory: the corrected text must not be empty".into());
+    }
+    if crate::security::redact_secrets(text) != text {
+        return Err("memory: the corrected text contains something credential-shaped".into());
+    }
+    if let Some(level) = confidence {
+        if !matches!(level, "low" | "medium" | "high") {
+            return Err("memory: confidence must be low, medium, or high".into());
+        }
+    }
+    let store = load(root);
+    let mut entry = resolve(&store, id)?.clone();
+    let now = crate::util::timestamp_iso();
+    entry.text = text.to_string();
+    entry.updated_at = now.clone();
+    entry.verified_at = Some(now.clone());
+    if let Some(level) = confidence {
+        entry.confidence = Some(level.to_string());
+    }
+    let attribution = if source.trim().is_empty() {
+        "correction".to_string()
+    } else {
+        format!("correction by {}", source.trim())
+    };
+    entry.source = if entry.source.is_empty() {
+        attribution
+    } else {
+        format!("{} · {attribution} at {now}", entry.source)
+    };
+    append(
+        root,
+        entry.scope,
+        &serde_json::json!({ "type": "memory", "entry": entry }),
+    )?;
+    Ok(entry)
+}
+
+/// Mark an entry as verified against the current source or a user statement.
+pub fn mark_verified(root: &Path, id: &str) -> Result<MemoryEntry, String> {
+    let store = load(root);
+    let mut entry = resolve(&store, id)?.clone();
+    let now = crate::util::timestamp_iso();
+    entry.verified_at = Some(now.clone());
+    entry.updated_at = now;
+    append(
+        root,
+        entry.scope,
+        &serde_json::json!({ "type": "memory", "entry": entry }),
+    )?;
+    Ok(entry)
+}
+
+/// A memory quality problem found without a model.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryIssue {
+    pub kind: String,
+    pub entries: Vec<String>,
+    pub detail: String,
+}
+
+/// Report of memory quality checks.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryDiagnostics {
+    pub entries: usize,
+    /// Entries whose text is identical after normalisation.
+    pub duplicates: Vec<MemoryIssue>,
+    /// Entries that look like they disagree.
+    pub contradictions: Vec<MemoryIssue>,
+    /// Entries that have not been verified in a while.
+    pub stale: Vec<MemoryIssue>,
+    /// Entries past their expiry that can be pruned.
+    pub expired: Vec<String>,
+    /// Entries with no `source`, so provenance is unknown.
+    pub unsourced: Vec<String>,
+    /// Entries whose stored text now looks like a credential.
+    pub secret_shaped: Vec<String>,
+}
+
+impl MemoryDiagnostics {
+    pub fn healthy(&self) -> bool {
+        self.duplicates.is_empty()
+            && self.contradictions.is_empty()
+            && self.secret_shaped.is_empty()
+    }
+
+    pub fn render(&self) -> String {
+        let mut out = format!(
+            "Memory: {} entr{}\n",
+            self.entries,
+            if self.entries == 1 { "y" } else { "ies" }
+        );
+        if self.duplicates.is_empty()
+            && self.contradictions.is_empty()
+            && self.stale.is_empty()
+            && self.expired.is_empty()
+            && self.unsourced.is_empty()
+            && self.secret_shaped.is_empty()
+        {
+            out.push_str("  no issues found\n");
+            return out;
+        }
+        for issue in &self.duplicates {
+            out.push_str(&format!(
+                "  duplicate [{}]: {}\n",
+                issue.entries.join(", "),
+                issue.detail
+            ));
+        }
+        for issue in &self.contradictions {
+            out.push_str(&format!(
+                "  possible contradiction [{}]: {}\n",
+                issue.entries.join(", "),
+                issue.detail
+            ));
+        }
+        for issue in &self.stale {
+            out.push_str(&format!(
+                "  stale [{}]: {}\n",
+                issue.entries.join(", "),
+                issue.detail
+            ));
+        }
+        if !self.expired.is_empty() {
+            out.push_str(&format!(
+                "  expired: {} (prune with `harmus memory prune`)\n",
+                self.expired.join(", ")
+            ));
+        }
+        if !self.unsourced.is_empty() {
+            out.push_str(&format!(
+                "  no provenance: {} (add a source or correct the entry)\n",
+                self.unsourced.join(", ")
+            ));
+        }
+        if !self.secret_shaped.is_empty() {
+            out.push_str(&format!(
+                "  SECRET-SHAPED TEXT: {} (remove it now)\n",
+                self.secret_shaped.join(", ")
+            ));
+        }
+        out
+    }
+}
+
+/// Check memory quality: duplicates, near-duplicate contradictions, stale
+/// facts, expired entries, missing provenance, and credential-shaped text.
+///
+/// This is heuristic and deliberately conservative: it reports candidates
+/// for a human or an agent to confirm rather than rewriting memory.
+pub fn diagnose(root: &Path, stale_days: u64) -> MemoryDiagnostics {
+    let store = load(root);
+    let now = crate::util::timestamp_iso();
+    let mut diagnostics = MemoryDiagnostics {
+        entries: store.entries.len(),
+        ..MemoryDiagnostics::default()
+    };
+    let stale_days = stale_days.max(1);
+    let cutoff = crate::util::timestamp_days_ago(stale_days);
+
+    for (index, entry) in store.entries.iter().enumerate() {
+        if entry.expired(&now) {
+            diagnostics.expired.push(entry.id.clone());
+        }
+        if entry.source.trim().is_empty() {
+            diagnostics.unsourced.push(entry.id.clone());
+        }
+        if crate::security::redact_secrets(&entry.text) != entry.text {
+            diagnostics.secret_shaped.push(entry.id.clone());
+        }
+        let last_touch = entry
+            .verified_at
+            .clone()
+            .unwrap_or_else(|| entry.updated_at.clone());
+        if !entry.pinned && last_touch < cutoff && !entry.expired(&now) {
+            diagnostics.stale.push(MemoryIssue {
+                kind: "stale".into(),
+                entries: vec![entry.id.clone()],
+                detail: format!("not verified since {last_touch}"),
+            });
+        }
+        for other in store.entries.iter().skip(index + 1) {
+            if entry.scope != other.scope {
+                continue;
+            }
+            let overlap = token_overlap(&entry.text, &other.text);
+            if normalize(&entry.text) == normalize(&other.text) && entry.kind == other.kind {
+                diagnostics.duplicates.push(MemoryIssue {
+                    kind: "duplicate".into(),
+                    entries: vec![entry.id.clone(), other.id.clone()],
+                    detail: crate::util::truncate_str(&entry.text, 120),
+                });
+            } else if overlap >= 0.75
+                && entry.kind == other.kind
+                && disagree(&entry.text, &other.text)
+            {
+                diagnostics.contradictions.push(MemoryIssue {
+                    kind: "contradiction".into(),
+                    entries: vec![entry.id.clone(), other.id.clone()],
+                    detail: format!(
+                        "{} vs {}",
+                        crate::util::truncate_str(&entry.text, 80),
+                        crate::util::truncate_str(&other.text, 80)
+                    ),
+                });
+            }
+        }
+    }
+    diagnostics
+}
+
+fn tokens(text: &str) -> std::collections::BTreeSet<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| word.len() > 2)
+        .map(str::to_string)
+        .collect()
+}
+
+fn token_overlap(a: &str, b: &str) -> f64 {
+    let left = tokens(a);
+    let right = tokens(b);
+    if left.is_empty() || right.is_empty() {
+        return 0.0;
+    }
+    let shared = left.intersection(&right).count() as f64;
+    shared / left.union(&right).count() as f64
+}
+
+fn disagree(a: &str, b: &str) -> bool {
+    let negation = |text: &str| {
+        let lower = text.to_lowercase();
+        lower.contains("not ")
+            || lower.contains("never ")
+            || lower.contains("no longer")
+            || lower.contains("doesn't")
+            || lower.contains("don't")
+            || lower.contains("disabled")
+            || lower.contains("removed")
+    };
+    negation(a) != negation(b)
+}
+
+#[cfg(test)]
+mod quality_tests {
+    use super::*;
+
+    fn root() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("harmus-mem-q-{}", crate::util::short_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn append_entry(
+        root: &Path,
+        id: &str,
+        kind: &str,
+        text: &str,
+        source: &str,
+        updated_at: &str,
+        verified_at: Option<&str>,
+        pinned: bool,
+    ) {
+        let path = project_path(root);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let entry = serde_json::json!({
+            "id": id,
+            "kind": kind,
+            "text": text,
+            "scope": "project",
+            "source": source,
+            "files": [],
+            "tags": [],
+            "createdAt": updated_at,
+            "updatedAt": updated_at,
+            "verifiedAt": verified_at,
+            "pinned": pinned,
+        });
+        let line = serde_json::json!({ "type": "memory", "entry": entry });
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .unwrap();
+        writeln!(file, "{}", serde_json::to_string(&line).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn correct_updates_text_and_marks_verified() {
+        let root = root();
+        let outcome = add(
+            &root,
+            MemoryScope::Project,
+            MemoryKind::Decision,
+            "Use SQLite for the index",
+            "user",
+            Vec::new(),
+            Vec::new(),
+            false,
+            None,
+        )
+        .unwrap();
+        let corrected = correct(
+            &root,
+            &outcome.entry.id,
+            "Use SQLite for the index, with a JSON mirror",
+            "user",
+            Some("high"),
+        )
+        .unwrap();
+        assert_eq!(corrected.id, outcome.entry.id);
+        assert_eq!(corrected.confidence.as_deref(), Some("high"));
+        assert!(corrected.verified_at.is_some());
+        assert!(corrected.source.contains("correction"));
+        assert!(correct(
+            &root,
+            &outcome.entry.id,
+            "token sk-abc123456789012345678901234567890",
+            "user",
+            None
+        )
+        .is_err());
+        assert!(correct(&root, &outcome.entry.id, "new", "user", Some("certain")).is_err());
+        let stored = load(&root);
+        assert_eq!(stored.entries.len(), 1);
+        assert!(stored.entries[0].text.contains("JSON mirror"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn diagnose_reports_duplicates_contradictions_stale_and_provenance() {
+        let root = root();
+        let old = crate::util::timestamp_days_ago(400);
+        append_entry(
+            &root,
+            "m-one",
+            "note",
+            "The cache is enabled by default",
+            "user",
+            &old,
+            None,
+            false,
+        );
+        append_entry(
+            &root,
+            "m-two",
+            "note",
+            "The cache is not enabled by default",
+            "",
+            &old,
+            None,
+            false,
+        );
+        append_entry(
+            &root,
+            "m-three",
+            "convention",
+            "Tests live next to the code",
+            "user",
+            &crate::util::timestamp_iso(),
+            None,
+            false,
+        );
+        append_entry(
+            &root,
+            "m-four",
+            "convention",
+            "Tests live next to the code",
+            "user",
+            &crate::util::timestamp_iso(),
+            None,
+            false,
+        );
+        append_entry(
+            &root,
+            "m-five",
+            "note",
+            "api_key = sk-abc123456789012345678901234567890",
+            "user",
+            &crate::util::timestamp_iso(),
+            None,
+            false,
+        );
+        let diagnostics = diagnose(&root, 90);
+        assert_eq!(diagnostics.entries, 5);
+        assert!(!diagnostics.contradictions.is_empty(), "{diagnostics:?}");
+        assert!(!diagnostics.duplicates.is_empty(), "{diagnostics:?}");
+        assert!(diagnostics
+            .stale
+            .iter()
+            .any(|issue| issue.entries.contains(&"m-one".to_string())));
+        assert!(diagnostics.unsourced.contains(&"m-two".to_string()));
+        assert!(diagnostics.secret_shaped.contains(&"m-five".to_string()));
+        assert!(!diagnostics.healthy());
+        let rendered = diagnostics.render();
+        assert!(rendered.contains("SECRET-SHAPED"), "{rendered}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn mark_verified_refreshes_the_timestamp() {
+        let root = root();
+        let outcome = add(
+            &root,
+            MemoryScope::Project,
+            MemoryKind::Command,
+            "Build with cargo build",
+            "user",
+            Vec::new(),
+            Vec::new(),
+            false,
+            None,
+        )
+        .unwrap();
+        assert!(outcome.entry.verified_at.is_none());
+        let verified = mark_verified(&root, &outcome.entry.id).unwrap();
+        assert!(verified.verified_at.is_some());
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

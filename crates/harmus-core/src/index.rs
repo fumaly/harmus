@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 /// Index format version. Bumped when the cached shape changes.
-pub const INDEX_VERSION: u32 = 1;
+pub const INDEX_VERSION: u32 = 2;
 
 /// One indexed file.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -57,6 +57,13 @@ pub struct RepoIndex {
     pub files: BTreeMap<String, IndexedFile>,
     pub edges: Vec<IndexEdge>,
     pub built_at: String,
+    /// Build time in epoch seconds, used to avoid trusting a modification
+    /// time that falls in the same second as the index build.
+    #[serde(default)]
+    pub built_at_epoch: u64,
+    /// True when the walk hit its file limit and the index is incomplete.
+    #[serde(default)]
+    pub partial: bool,
 }
 
 impl RepoIndex {
@@ -151,15 +158,24 @@ pub struct IndexStats {
     pub files_total: usize,
     pub parsed: usize,
     pub reused: usize,
+    /// Reused entries whose content hash was checked because the timestamp
+    /// was ambiguous.
+    pub verified: usize,
     pub removed: usize,
+    /// Files skipped because they are unsupported, ignored, or too large.
+    pub skipped: usize,
+    /// Files that could not be read or decoded.
+    pub failed: usize,
     pub duration_ms: u64,
     /// True when no previous index was available.
     pub cold: bool,
+    /// True when the file walk hit its budget, so the index is partial.
+    pub partial: bool,
 }
 
 impl IndexStats {
     pub fn summary_line(&self) -> String {
-        format!(
+        let mut line = format!(
             "index: {} file(s), {} parsed, {} reused, {} removed ({} ms{})",
             self.files_total,
             self.parsed,
@@ -167,7 +183,17 @@ impl IndexStats {
             self.removed,
             self.duration_ms,
             if self.cold { ", cold" } else { ", incremental" }
-        )
+        );
+        if self.skipped > 0 {
+            line.push_str(&format!(", {} skipped", self.skipped));
+        }
+        if self.failed > 0 {
+            line.push_str(&format!(", {} unreadable", self.failed));
+        }
+        if self.partial {
+            line.push_str(" — partial (file limit reached)");
+        }
+        line
     }
 }
 
@@ -178,11 +204,61 @@ pub fn index_path(root: &Path) -> PathBuf {
         .join("repo-index.json")
 }
 
+/// Marker left behind while a build is running. A marker that survives a
+/// crash tells the next run the last build was interrupted.
+fn marker_path(root: &Path) -> PathBuf {
+    root.join(crate::AGENT_DIR).join("index").join(".building")
+}
+
+/// Load the saved index, reporting why it is unusable when it is.
+pub fn load_report(root: &Path) -> (Option<RepoIndex>, Vec<String>) {
+    let path = index_path(root);
+    let mut issues = Vec::new();
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        if path.exists() {
+            issues.push(format!("cannot read {}", path.display()));
+        }
+        return (None, issues);
+    };
+    let index: RepoIndex = match serde_json::from_str(&text) {
+        Ok(index) => index,
+        Err(error) => {
+            issues.push(format!("index is corrupt: {error}"));
+            return (None, issues);
+        }
+    };
+    if index.version != INDEX_VERSION {
+        issues.push(format!(
+            "index format {} does not match {}; a rebuild is needed",
+            index.version, INDEX_VERSION
+        ));
+        return (None, issues);
+    }
+    if index.root != root.to_string_lossy() {
+        issues.push(format!(
+            "index belongs to {}; a rebuild is needed",
+            index.root
+        ));
+        return (None, issues);
+    }
+    (Some(index), issues)
+}
+
 /// Load a saved index, if it matches this root and format version.
 pub fn load(root: &Path) -> Option<RepoIndex> {
-    let text = std::fs::read_to_string(index_path(root)).ok()?;
-    let index: RepoIndex = serde_json::from_str(&text).ok()?;
-    (index.version == INDEX_VERSION && index.root == root.to_string_lossy()).then_some(index)
+    load_report(root).0
+}
+
+/// Move an unusable index aside so the next build starts clean without
+/// destroying evidence about what was wrong.
+fn quarantine(root: &Path) -> Option<PathBuf> {
+    let path = index_path(root);
+    if !path.exists() {
+        return None;
+    }
+    let stamp = crate::util::timestamp_iso().replace([':', '.'], "-");
+    let backup = path.with_file_name(format!("repo-index.corrupt-{stamp}.json"));
+    std::fs::rename(&path, &backup).ok().map(|_| backup)
 }
 
 /// Persist an index.
@@ -210,16 +286,32 @@ pub fn build(
     };
     let max_files = max_files.max(100);
     let mut files: BTreeMap<String, IndexedFile> = BTreeMap::new();
+    let built_at_epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
 
-    for rel in crate::ignore::walk_files(root).into_iter().take(max_files) {
-        if !crate::repo::is_source(&rel) {
-            continue;
-        }
-        let abs = root.join(&rel);
+    let walked: Vec<PathBuf> = crate::ignore::walk_files(root);
+    let source_total = walked.iter().filter(|p| crate::repo::is_source(p)).count();
+    if source_total > max_files {
+        stats.partial = true;
+    }
+    let all_files: Vec<PathBuf> = walked
+        .iter()
+        .filter(|p| crate::repo::is_source(p))
+        .take(max_files)
+        .cloned()
+        .collect();
+    stats.skipped = source_total.saturating_sub(all_files.len());
+
+    for rel in &all_files {
+        let abs = root.join(rel);
         let Ok(meta) = abs.metadata() else {
+            stats.failed += 1;
             continue;
         };
         if !meta.is_file() || meta.len() > 2 * 1024 * 1024 {
+            stats.skipped += 1;
             continue;
         }
         let path = rel.to_string_lossy().replace('\\', "/");
@@ -230,24 +322,47 @@ pub fn build(
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        let language = crate::repo::language_name(&rel).to_string();
+        let language = crate::repo::language_name(rel).to_string();
+        let mut loaded: Option<String> = None;
         if let Some(cached) = previous.and_then(|index| index.files.get(&path)) {
             if cached.size == size && cached.mtime == mtime && cached.language == language {
-                stats.reused += 1;
-                files.insert(path, cached.clone());
-                continue;
+                // A modification time equal to the build second is ambiguous:
+                // the edit may have landed after the previous build read the
+                // file. Reuse then needs the content hash to agree.
+                if mtime + 1 < built_at_epoch {
+                    stats.reused += 1;
+                    files.insert(path, cached.clone());
+                    continue;
+                }
+                if let Ok(text) = std::fs::read_to_string(&abs) {
+                    if crate::util::content_hash(&text) == cached.hash {
+                        stats.reused += 1;
+                        stats.verified += 1;
+                        files.insert(path, cached.clone());
+                        continue;
+                    }
+                    loaded = Some(text);
+                }
             }
         }
-        let Ok(text) = std::fs::read_to_string(&abs) else {
-            continue;
+        let text = match loaded {
+            Some(text) => text,
+            None => match std::fs::read_to_string(&abs) {
+                Ok(text) => text,
+                Err(_) => {
+                    stats.failed += 1;
+                    continue;
+                }
+            },
         };
         if text.contains('\0') {
+            stats.skipped += 1;
             continue;
         }
         stats.parsed += 1;
-        let mut imports: Vec<String> = crate::repo::imports_for(&rel, &text)
+        let mut imports: Vec<String> = crate::repo::imports_for(rel, &text)
             .into_iter()
-            .filter_map(|target| crate::repo::resolve_import(root, &rel, &target))
+            .flat_map(|target| crate::repo::resolve_imports(root, rel, &target, &all_files))
             .map(|resolved| resolved.to_string_lossy().replace('\\', "/"))
             .filter(|target| target != &path)
             .collect();
@@ -261,9 +376,9 @@ pub fn build(
                 size,
                 mtime,
                 hash: crate::util::content_hash(&text),
-                symbols: crate::symbols::definitions_in(&rel, &text),
+                symbols: crate::symbols::definitions_in(rel, &text),
                 imports,
-                is_test: crate::repo::is_test_file(&rel),
+                is_test: crate::repo::is_test_file(rel),
             },
         );
     }
@@ -295,17 +410,244 @@ pub fn build(
         files,
         edges: edges.into_iter().collect(),
         built_at: crate::util::timestamp_iso(),
+        built_at_epoch,
+        partial: stats.partial,
     };
     (index, stats)
 }
 
 /// Load the saved index when it is usable, otherwise build and save one.
 /// `force` rebuilds every file.
+///
+/// A corrupt or incompatible index is moved aside rather than silently
+/// dropped. A `.building` marker left behind by a killed process is cleared
+/// once the rebuild completes.
 pub fn refresh(root: &Path, force: bool, max_files: usize) -> (RepoIndex, IndexStats) {
     let previous = (!force).then(|| load(root)).flatten();
+    if !force && previous.is_none() {
+        let _ = quarantine(root);
+    }
+    let marker = marker_path(root);
+    if let Some(parent) = marker.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&marker, format!("pid={}\n", std::process::id()));
     let (index, stats) = build(root, previous.as_ref(), max_files);
     let _ = save(root, &index);
+    let _ = std::fs::remove_file(&marker);
     (index, stats)
+}
+
+/// Diagnostic view of the index on disk and how it relates to the working
+/// tree. This is the recovery path when indexing looks wrong: it never
+/// rewrites anything.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndexDiagnostics {
+    pub present: bool,
+    pub version: Option<u32>,
+    pub expected_version: u32,
+    pub built_at: String,
+    pub files: usize,
+    pub partial: bool,
+    /// Indexed files whose size or modification time no longer match disk.
+    pub stale: Vec<String>,
+    /// Indexed files that are gone from disk.
+    pub missing: Vec<String>,
+    /// The interrupted-build marker was found.
+    pub interrupted: bool,
+    /// A quarantined corrupt index exists next to the current one.
+    pub corrupt_backup: Option<String>,
+    pub issues: Vec<String>,
+}
+
+impl IndexDiagnostics {
+    pub fn healthy(&self) -> bool {
+        self.present && self.issues.is_empty() && self.stale.is_empty() && !self.interrupted
+    }
+
+    pub fn render(&self) -> String {
+        let mut out = String::from("Index diagnostics\n");
+        out.push_str(&format!(
+            "  state: {}\n",
+            if self.present {
+                "present"
+            } else {
+                "missing (a rebuild will create it)"
+            }
+        ));
+        if let Some(version) = self.version {
+            out.push_str(&format!(
+                "  version: {version} (expected {})\n",
+                self.expected_version
+            ));
+        }
+        if !self.built_at.is_empty() {
+            out.push_str(&format!("  built: {}\n", self.built_at));
+        }
+        out.push_str(&format!("  files: {}\n", self.files));
+        if self.partial {
+            out.push_str("  partial: yes (file limit reached)\n");
+        }
+        if self.interrupted {
+            out.push_str("  interrupted build marker found; run `harmus index --refresh`\n");
+        }
+        if let Some(backup) = &self.corrupt_backup {
+            out.push_str(&format!("  corrupt backup kept at {backup}\n"));
+        }
+        if !self.stale.is_empty() {
+            out.push_str(&format!(
+                "  stale (changed on disk): {} (showing up to 20)\n",
+                self.stale.len()
+            ));
+            for path in self.stale.iter().take(20) {
+                out.push_str(&format!("    {path}\n"));
+            }
+        }
+        if !self.missing.is_empty() {
+            out.push_str(&format!(
+                "  missing: {} (showing up to 20)\n",
+                self.missing.len()
+            ));
+            for path in self.missing.iter().take(20) {
+                out.push_str(&format!("    {path}\n"));
+            }
+        }
+        for issue in &self.issues {
+            out.push_str(&format!("  issue: {issue}\n"));
+        }
+        out
+    }
+}
+
+/// Inspect the index without modifying it.
+pub fn diagnose(root: &Path) -> IndexDiagnostics {
+    let mut diagnostics = IndexDiagnostics {
+        expected_version: INDEX_VERSION,
+        ..IndexDiagnostics::default()
+    };
+    let marker = marker_path(root);
+    diagnostics.interrupted = marker.exists();
+    if let Ok(entries) = std::fs::read_dir(root.join(crate::AGENT_DIR).join("index")) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with("repo-index.corrupt-") {
+                diagnostics.corrupt_backup = Some(entry.path().to_string_lossy().to_string());
+            }
+        }
+    }
+    let (index, issues) = load_report(root);
+    diagnostics.issues = issues;
+    let Some(index) = index else {
+        return diagnostics;
+    };
+    diagnostics.present = true;
+    diagnostics.version = Some(index.version);
+    diagnostics.built_at = index.built_at.clone();
+    diagnostics.files = index.files.len();
+    diagnostics.partial = index.partial;
+    for (path, file) in &index.files {
+        let abs = root.join(path);
+        match abs.metadata() {
+            Ok(meta) => {
+                let size = meta.len();
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                if size != file.size || mtime > file.mtime {
+                    diagnostics.stale.push(path.clone());
+                }
+            }
+            Err(_) => diagnostics.missing.push(path.clone()),
+        }
+    }
+    diagnostics
+}
+
+/// Human-readable inspection of a built index: languages, entry points,
+/// modules, orphans, unresolved imports, and the largest files.
+pub fn inspect(index: &RepoIndex) -> String {
+    let mut out = format!(
+        "Repository index: {} file(s), {} edge(s), built {}{}\n",
+        index.files.len(),
+        index.edges.len(),
+        index.built_at,
+        if index.partial { " (partial)" } else { "" }
+    );
+    let mut languages: BTreeMap<&str, (usize, u64)> = BTreeMap::new();
+    let mut largest: Vec<(&str, u64)> = Vec::new();
+    for file in index.files.values() {
+        let entry = languages.entry(file.language.as_str()).or_insert((0, 0));
+        entry.0 += 1;
+        entry.1 += file.size;
+        largest.push((file.path.as_str(), file.size));
+    }
+    let mut languages: Vec<(&str, (usize, u64))> = languages.into_iter().collect();
+    languages.sort_by_key(|a| std::cmp::Reverse(a.1 .1));
+    out.push_str("\nLanguages:\n");
+    for (name, (files, bytes)) in languages {
+        out.push_str(&format!(
+            "  {name}: {files} file(s), {}\n",
+            crate::util::format_size(bytes)
+        ));
+    }
+    let entry_points = index.entry_points();
+    out.push_str(&format!("\nEntry points ({}):\n", entry_points.len()));
+    for path in entry_points.iter().take(30) {
+        out.push_str(&format!("  {path}\n"));
+    }
+    let modules = index.modules();
+    out.push_str(&format!("\nModules ({}):\n", modules.len()));
+    for (module, summary) in modules.iter().take(30) {
+        out.push_str(&format!(
+            "  {module}: {} file(s), {} symbol(s)\n",
+            summary.files, summary.symbols
+        ));
+    }
+    let imported: BTreeSet<&str> = index.edges.iter().map(|edge| edge.to.as_str()).collect();
+    let mut orphans: Vec<&str> = index
+        .files
+        .values()
+        .filter(|file| {
+            !file.is_test
+                && !imported.contains(file.path.as_str())
+                && !entry_points.contains(&file.path)
+        })
+        .map(|file| file.path.as_str())
+        .collect();
+    orphans.sort_unstable();
+    out.push_str(&format!(
+        "\nOrphan files (not imported, not an entry point): {}\n",
+        orphans.len()
+    ));
+    for path in orphans.iter().take(20) {
+        out.push_str(&format!("  {path}\n"));
+    }
+    let unresolved: Vec<(&str, &str)> = index
+        .files
+        .values()
+        .flat_map(|file| {
+            file.imports.iter().filter_map(move |import| {
+                (!index.files.contains_key(import)).then_some((file.path.as_str(), import.as_str()))
+            })
+        })
+        .collect();
+    out.push_str(&format!(
+        "\nUnresolved local imports: {} (external packages are not counted)\n",
+        unresolved.len()
+    ));
+    for (from, to) in unresolved.iter().take(15) {
+        out.push_str(&format!("  {from} -> {to}\n"));
+    }
+    largest.sort_by_key(|a| std::cmp::Reverse(a.1));
+    out.push_str("\nLargest files:\n");
+    for (path, size) in largest.iter().take(10) {
+        out.push_str(&format!("  {} {path}\n", crate::util::format_size(*size)));
+    }
+    out
 }
 
 /// Reverse-dependency impact for changed files, using the index.
@@ -514,6 +856,104 @@ mod tests {
         let (index, _) = build(&root, None, 1000);
         let modules = index.modules();
         assert_eq!(modules.get("src").map(|m| m.files), Some(3));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn corrupt_index_is_quarantined_and_rebuilt() {
+        let root = self::root();
+        std::fs::create_dir_all(root.join(crate::AGENT_DIR).join("index")).unwrap();
+        std::fs::write(index_path(&root), "{ not json").unwrap();
+        let (_, issues) = load_report(&root);
+        assert!(
+            issues.iter().any(|issue| issue.contains("corrupt")),
+            "{issues:?}"
+        );
+        let (index, stats) = refresh(&root, false, 1000);
+        assert!(index.files.contains_key("src/lib.rs"));
+        assert!(stats.parsed >= 3);
+        assert!(load(&root).is_some());
+        let backups: Vec<_> = std::fs::read_dir(root.join(crate::AGENT_DIR).join("index"))
+            .unwrap()
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("repo-index.corrupt-")
+            })
+            .collect();
+        assert_eq!(backups.len(), 1, "the corrupt index should be kept aside");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn diagnose_reports_stale_and_missing_files() {
+        let root = self::root();
+        let (_, _) = refresh(&root, true, 1000);
+        assert!(diagnose(&root).healthy());
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        std::fs::write(
+            root.join("src/util.rs"),
+            "pub fn helper() {}\npub fn more() {}\n",
+        )
+        .unwrap();
+        std::fs::remove_file(root.join("src/main.rs")).unwrap();
+        let report = diagnose(&root);
+        assert!(
+            report.stale.contains(&"src/util.rs".to_string()),
+            "{report:?}"
+        );
+        assert!(
+            report.missing.contains(&"src/main.rs".to_string()),
+            "{report:?}"
+        );
+        assert!(!report.healthy());
+        let rendered = report.render();
+        assert!(rendered.contains("stale"), "{rendered}");
+        assert!(rendered.contains("missing"), "{rendered}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn interrupted_build_marker_is_reported_and_cleared() {
+        let root = self::root();
+        let marker = root.join(crate::AGENT_DIR).join("index").join(".building");
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::fs::write(&marker, "pid=1\n").unwrap();
+        assert!(diagnose(&root).interrupted);
+        let _ = refresh(&root, true, 1000);
+        assert!(!marker.exists(), "a completed build clears the marker");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn inspect_summarises_languages_and_links() {
+        let root = self::root();
+        let (index, _) = build(&root, None, 1000);
+        let report = inspect(&index);
+        assert!(report.contains("Languages"), "{report}");
+        assert!(report.contains("rust"), "{report}");
+        assert!(report.contains("Entry points"), "{report}");
+        assert!(report.contains("Largest files"), "{report}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn file_limit_marks_the_index_partial() {
+        let root = self::root();
+        for index in 0..150 {
+            std::fs::write(
+                root.join(format!("src/extra_{index}.rs")),
+                "pub fn f() {}\n",
+            )
+            .unwrap();
+        }
+        let (index, stats) = build(&root, None, 100);
+        assert!(stats.partial, "{stats:?}");
+        assert!(index.partial);
+        assert!(stats.skipped > 0);
+        assert!(stats.summary_line().contains("partial"));
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

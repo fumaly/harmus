@@ -59,7 +59,18 @@ impl Tool for SkillTool {
                     return ToolResult::err("skill: `name` is required");
                 };
                 if action == "activate" {
-                    match crate::skills::activate(&catalog, &name) {
+                    let started = std::time::Instant::now();
+                    let result = crate::skills::activate(&catalog, &name);
+                    if let Some(session) = &ctx.session {
+                        let _ = crate::skills::record_use(
+                            &ctx.root,
+                            &name,
+                            &session.id,
+                            result.is_ok(),
+                            started.elapsed().as_millis() as u64,
+                        );
+                    }
+                    match result {
                         Ok(text) => ToolResult::ok(text),
                         Err(error) => ToolResult::err(error),
                     }

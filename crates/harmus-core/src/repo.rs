@@ -41,6 +41,16 @@ pub struct RepoOverview {
     pub test_roots: Vec<String>,
     pub config_files: Vec<String>,
     pub dependencies: Vec<String>,
+    /// Declared API surfaces: OpenAPI/protobuf/GraphQL documents, route tables
+    /// discovered inside source files (bounded).
+    #[serde(default)]
+    pub api_surfaces: Vec<String>,
+    /// Database schema and migration files.
+    #[serde(default)]
+    pub schema_files: Vec<String>,
+    /// Heuristic architecture notes (workspace layout, layered modules, ...).
+    #[serde(default)]
+    pub architecture: Vec<String>,
 }
 
 impl RepoOverview {
@@ -108,6 +118,9 @@ pub fn overview(root: &Path) -> RepoOverview {
     let entry_points = detect_entry_points(root, &files);
     let test_roots = detect_test_roots(root, &source_files);
     let config_files = detect_config_files(root);
+    let api_surfaces = detect_api_surfaces(root, &source_files);
+    let schema_files = detect_schema_files(root, &files);
+    let architecture = detect_architecture(root, &files, &build_systems, &test_roots);
 
     RepoOverview {
         root: root.to_string_lossy().to_string(),
@@ -121,6 +134,9 @@ pub fn overview(root: &Path) -> RepoOverview {
         test_roots,
         config_files,
         dependencies,
+        api_surfaces,
+        schema_files,
+        architecture,
     }
 }
 
@@ -190,27 +206,178 @@ fn detect_dependencies(root: &Path, files: &[PathBuf]) -> Vec<String> {
     parse_requirements(&read_manifest(root, "requirements.txt"), &mut deps);
     parse_pyproject(&read_manifest(root, "pyproject.toml"), &mut deps);
     parse_go_mod(&read_manifest(root, "go.mod"), &mut deps);
+    parse_composer(&read_manifest(root, "composer.json"), &mut deps);
+    parse_gemfile(&read_manifest(root, "Gemfile"), &mut deps);
+    parse_msbuild(&read_manifest(root, "Directory.Build.props"), &mut deps);
+    parse_gradle(&read_manifest(root, "build.gradle"), &mut deps);
+    parse_gradle(&read_manifest(root, "build.gradle.kts"), &mut deps);
+    parse_maven(&read_manifest(root, "pom.xml"), &mut deps);
+    parse_vcpkg(&read_manifest(root, "vcpkg.json"), &mut deps);
+    parse_conan(&read_manifest(root, "conanfile.txt"), &mut deps);
 
     let mut manifests = 0usize;
     for rel in files {
-        if manifests >= 100 {
+        if manifests >= 200 {
             break;
         }
         let name = rel.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-        if !matches!(name, "Cargo.toml" | "package.json") {
+        let known = matches!(
+            name,
+            "Cargo.toml"
+                | "package.json"
+                | "composer.json"
+                | "Gemfile"
+                | "build.gradle"
+                | "build.gradle.kts"
+                | "pom.xml"
+                | "vcpkg.json"
+                | "conanfile.txt"
+        ) || name.ends_with(".csproj")
+            || name.ends_with(".fsproj");
+        if !known {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(root.join(rel)) else {
             continue;
         };
         manifests += 1;
-        if name == "Cargo.toml" {
-            parse_cargo_dependencies(&text, &mut deps);
-        } else {
-            parse_package_dependencies(&text, &mut deps);
+        match name {
+            "Cargo.toml" => parse_cargo_dependencies(&text, &mut deps),
+            "package.json" => parse_package_dependencies(&text, &mut deps),
+            "composer.json" => parse_composer(&text, &mut deps),
+            "Gemfile" => parse_gemfile(&text, &mut deps),
+            "build.gradle" | "build.gradle.kts" => parse_gradle(&text, &mut deps),
+            "pom.xml" => parse_maven(&text, &mut deps),
+            "vcpkg.json" => parse_vcpkg(&text, &mut deps),
+            "conanfile.txt" => parse_conan(&text, &mut deps),
+            _ => parse_msbuild(&text, &mut deps),
         }
     }
     deps.into_iter().collect()
+}
+
+/// `composer.json` require/require-dev keys.
+fn parse_composer(text: &str, out: &mut BTreeSet<String>) {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+        return;
+    };
+    for key in ["require", "require-dev"] {
+        if let Some(map) = value.get(key).and_then(serde_json::Value::as_object) {
+            for name in map.keys() {
+                if name != "php" {
+                    out.insert(name.clone());
+                }
+            }
+        }
+    }
+}
+
+/// `Gemfile` gem declarations: `gem "rails", "~> 7.0"`.
+fn parse_gemfile(text: &str, out: &mut BTreeSet<String>) {
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix("gem ") else {
+            continue;
+        };
+        if let Some(name) = quoted(rest) {
+            out.insert(name);
+        }
+    }
+}
+
+/// MSBuild `<PackageReference Include="..." />`.
+fn parse_msbuild(text: &str, out: &mut BTreeSet<String>) {
+    static REF: OnceLock<Regex> = OnceLock::new();
+    let re = REF.get_or_init(|| {
+        Regex::new(r#"PackageReference\s+Include\s*=\s*"([^"]+)""#).expect("valid regex")
+    });
+    for caps in re.captures_iter(text) {
+        out.insert(caps[1].to_string());
+    }
+}
+
+/// Gradle dependency coordinates: `implementation("group:artifact:version")`.
+fn parse_gradle(text: &str, out: &mut BTreeSet<String>) {
+    static COORD: OnceLock<Regex> = OnceLock::new();
+    let re = COORD.get_or_init(|| {
+        Regex::new(r#"(?:implementation|api|compileOnly|runtimeOnly|testImplementation|kapt)\s*\(?\s*["']([^"':]+):([^"':]+)"#)
+            .expect("valid regex")
+    });
+    for caps in re.captures_iter(text) {
+        out.insert(format!("{}:{}", &caps[1], &caps[2]));
+    }
+}
+
+/// Maven `<dependency><groupId>g</groupId><artifactId>a</artifactId>`.
+fn parse_maven(text: &str, out: &mut BTreeSet<String>) {
+    static GROUP: OnceLock<Regex> = OnceLock::new();
+    static ARTIFACT: OnceLock<Regex> = OnceLock::new();
+    let group = GROUP
+        .get_or_init(|| Regex::new(r"<groupId>\s*([^<\s]+)\s*</groupId>").expect("valid regex"));
+    let artifact = ARTIFACT.get_or_init(|| {
+        Regex::new(r"<artifactId>\s*([^<\s]+)\s*</artifactId>").expect("valid regex")
+    });
+    let groups: Vec<&str> = group
+        .captures_iter(text)
+        .map(|caps| caps.get(1).map(|m| m.as_str()).unwrap_or_default())
+        .collect();
+    let artifacts: Vec<&str> = artifact
+        .captures_iter(text)
+        .map(|caps| caps.get(1).map(|m| m.as_str()).unwrap_or_default())
+        .collect();
+    for (index, artifact) in artifacts.iter().enumerate() {
+        match groups.get(index) {
+            Some(group) => {
+                out.insert(format!("{group}:{artifact}"));
+            }
+            None => {
+                out.insert((*artifact).to_string());
+            }
+        }
+    }
+}
+
+fn parse_vcpkg(text: &str, out: &mut BTreeSet<String>) {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+        return;
+    };
+    if let Some(list) = value
+        .get("dependencies")
+        .and_then(serde_json::Value::as_array)
+    {
+        for item in list {
+            if let Some(name) = item.as_str() {
+                out.insert(name.to_string());
+            } else if let Some(name) = item.get("name").and_then(serde_json::Value::as_str) {
+                out.insert(name.to_string());
+            }
+        }
+    }
+}
+
+fn parse_conan(text: &str, out: &mut BTreeSet<String>) {
+    let mut in_requires = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            in_requires = trimmed.eq_ignore_ascii_case("[requires]");
+            continue;
+        }
+        if in_requires && !trimmed.is_empty() && !trimmed.starts_with('#') {
+            if let Some((name, _)) = trimmed.split_once('/') {
+                out.insert(name.trim().to_string());
+            }
+        }
+    }
+}
+
+/// The first single- or double-quoted string in `text`.
+fn quoted(text: &str) -> Option<String> {
+    let start = text.find(['"', '\''])?;
+    let quote = text[start..].chars().next()?;
+    let rest = &text[start + quote.len_utf8()..];
+    let end = rest.find(quote)?;
+    Some(rest[..end].to_string())
 }
 
 fn parse_cargo_dependencies(text: &str, out: &mut BTreeSet<String>) {
@@ -372,11 +539,57 @@ fn detect_frameworks(deps: &[String]) -> Vec<String> {
         ("github.com/labstack/echo", "Echo"),
         ("github.com/gofiber/fiber", "Fiber"),
         ("github.com/spf13/cobra", "Cobra"),
+        // JVM
+        (
+            "org.springframework.boot:spring-boot-starter-web",
+            "Spring Boot",
+        ),
+        ("org.springframework:spring-core", "Spring"),
+        ("io.quarkus:quarkus-core", "Quarkus"),
+        ("io.micronaut:micronaut-core", "Micronaut"),
+        ("org.junit.jupiter:junit-jupiter", "JUnit"),
+        ("org.hibernate.orm:hibernate-core", "Hibernate"),
+        ("io.ktor:ktor-server-core", "Ktor"),
+        // .NET
+        ("Microsoft.AspNetCore.App", "ASP.NET Core"),
+        ("Microsoft.EntityFrameworkCore", "Entity Framework Core"),
+        ("xunit", "xUnit"),
+        ("NUnit", "NUnit"),
+        ("Newtonsoft.Json", "Newtonsoft.Json"),
+        ("UnityEngine", "Unity"),
+        // PHP
+        ("laravel/framework", "Laravel"),
+        ("symfony/framework-bundle", "Symfony"),
+        ("phpunit/phpunit", "PHPUnit"),
+        ("slim/slim", "Slim"),
+        // Ruby
+        ("rails", "Rails"),
+        ("sinatra", "Sinatra"),
+        ("rspec", "RSpec"),
+        ("sidekiq", "Sidekiq"),
+        ("rake", "Rake"),
+        // C / C++
+        ("gtest", "GoogleTest"),
+        ("catch2", "Catch2"),
+        ("qt6", "Qt"),
+        ("qt", "Qt"),
+        ("boost", "Boost"),
+        ("fmt", "fmt"),
+        ("spdlog", "spdlog"),
     ];
     let lower: BTreeSet<String> = deps.iter().map(|d| d.to_lowercase()).collect();
+    let matches = |needle: &str| {
+        let needle = needle.to_lowercase();
+        lower.iter().any(|dep| {
+            dep == &needle
+                || dep.starts_with(&format!("{needle}:"))
+                || dep.ends_with(&format!("/{needle}"))
+                || dep.ends_with(&format!(".{needle}"))
+        })
+    };
     let mut out = BTreeSet::new();
     for (needle, name) in FRAMEWORKS {
-        if lower.contains(&needle.to_lowercase()) {
+        if matches(needle) {
             out.insert(name.to_string());
         }
     }
@@ -397,14 +610,39 @@ fn detect_build_systems(root: &Path) -> Vec<String> {
         ("CMakeLists.txt", "cmake"),
         ("build.gradle", "gradle"),
         ("build.gradle.kts", "gradle"),
+        ("settings.gradle", "gradle"),
+        ("settings.gradle.kts", "gradle"),
         ("pom.xml", "maven"),
         ("build.zig", "zig"),
         ("Package.swift", "swiftpm"),
+        ("composer.json", "composer"),
+        ("Gemfile", "bundler"),
+        ("Rakefile", "rake"),
+        ("meson.build", "meson"),
+        ("WORKSPACE", "bazel"),
+        ("WORKSPACE.bazel", "bazel"),
+        ("MODULE.bazel", "bazel"),
+        ("BUILD.bazel", "bazel"),
+        ("build.ninja", "ninja"),
+        ("vcpkg.json", "vcpkg"),
+        ("conanfile.txt", "conan"),
+        ("conanfile.py", "conan"),
+        ("mix.exs", "mix"),
     ];
     let mut out = BTreeSet::new();
     for (file, name) in candidates {
         if root.join(file).is_file() {
             out.insert(name.to_string());
+        }
+    }
+    // .NET projects and solutions may live below the root.
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            if name.ends_with(".csproj") || name.ends_with(".fsproj") || name.ends_with(".sln") {
+                out.insert("dotnet".to_string());
+                break;
+            }
         }
     }
     out.into_iter().collect()
@@ -423,6 +661,9 @@ fn detect_package_managers(root: &Path) -> Vec<String> {
         ("uv.lock", "uv"),
         ("Pipfile.lock", "pipenv"),
         ("Gemfile.lock", "bundler"),
+        ("composer.lock", "composer"),
+        ("packages.lock.json", "nuget"),
+        ("mix.lock", "hex"),
     ];
     let mut out = BTreeSet::new();
     for (file, name) in candidates {
@@ -450,6 +691,19 @@ fn detect_entry_points(root: &Path, files: &[PathBuf]) -> Vec<String> {
         "manage.py",
         "main.go",
         "cmd/main.go",
+        "Program.cs",
+        "src/Program.cs",
+        "public/index.php",
+        "index.php",
+        "config.ru",
+        "app/main.rb",
+        "main.rb",
+        "src/main.c",
+        "src/main.cpp",
+        "main.c",
+        "main.cpp",
+        "src/Application.java",
+        "src/main/java/Application.java",
     ];
     for candidate in candidates {
         if root.join(candidate).is_file() {
@@ -499,10 +753,31 @@ fn detect_entry_points(root: &Path, files: &[PathBuf]) -> Vec<String> {
                     | "main.py"
                     | "app.py"
                     | "main.go"
+                    | "Program.cs"
+                    | "main.c"
+                    | "main.cpp"
+                    | "main.rb"
+                    | "index.php"
             )
             && !is_test_file(rel)
         {
             out.insert(rel.to_string_lossy().to_string());
+        }
+        // Spring/Quarkus applications carry an annotation rather than a
+        // conventional file name.
+        if matches!(
+            rel.extension().and_then(|e| e.to_str()),
+            Some("java") | Some("kt")
+        ) && parent.contains("src/main")
+        {
+            if let Ok(text) = std::fs::read_to_string(root.join(rel)) {
+                if text.contains("@SpringBootApplication")
+                    || text.contains("@QuarkusMain")
+                    || text.contains("fun main(")
+                {
+                    out.insert(rel.to_string_lossy().to_string());
+                }
+            }
         }
     }
 
@@ -522,7 +797,17 @@ fn detect_entry_points(root: &Path, files: &[PathBuf]) -> Vec<String> {
 
 fn detect_test_roots(root: &Path, source_files: &[PathBuf]) -> Vec<String> {
     let mut out = BTreeSet::new();
-    for dir in ["tests", "test", "__tests__", "spec", "src/test"] {
+    for dir in [
+        "tests",
+        "test",
+        "__tests__",
+        "spec",
+        "src/test",
+        "src/test/java",
+        "src/test/kotlin",
+        "test/unit",
+        "Tests",
+    ] {
         if root.join(dir).is_dir() {
             out.insert(dir.to_string());
         }
@@ -572,6 +857,299 @@ fn detect_config_files(root: &Path) -> Vec<String> {
     out.into_iter().collect()
 }
 
+/// Declared API documents plus source files that define routes. Bounded so a
+/// large monorepo does not turn this into a full scan of every file's text.
+fn detect_api_surfaces(root: &Path, source_files: &[PathBuf]) -> Vec<String> {
+    let mut out = BTreeSet::new();
+    let spec_candidates = [
+        "openapi.yaml",
+        "openapi.yml",
+        "openapi.json",
+        "swagger.yaml",
+        "swagger.json",
+        "api/openapi.yaml",
+        "docs/openapi.yaml",
+        "schema.graphql",
+        "api.graphql",
+    ];
+    for candidate in spec_candidates {
+        if root.join(candidate).is_file() {
+            out.insert(candidate.to_string());
+        }
+    }
+    static ROUTE: OnceLock<Regex> = OnceLock::new();
+    let route = ROUTE.get_or_init(|| {
+        Regex::new(
+            r#"(?:\.(?:get|post|put|patch|delete)\s*\(\s*["'`]/|@(?:Get|Post|Put|Patch|Delete|Request)Mapping\s*\(\s*"|(?:app|router)\.(?:get|post|put|patch|delete)\s*\(\s*["']/|\[(?:HttpGet|HttpPost|HttpPut|HttpDelete)\b)"#,
+        )
+        .expect("valid regex")
+    });
+    let mut scanned = 0usize;
+    for rel in source_files {
+        if scanned >= 2000 {
+            break;
+        }
+        let ext = rel.extension().and_then(|e| e.to_str()).unwrap_or_default();
+        if !matches!(
+            ext,
+            "rs" | "ts" | "tsx" | "js" | "py" | "go" | "java" | "kt" | "cs" | "php" | "rb"
+        ) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(root.join(rel)) else {
+            continue;
+        };
+        scanned += 1;
+        if route.is_match(&text) {
+            out.insert(rel.to_string_lossy().to_string());
+        }
+    }
+    out.into_iter().take(60).collect()
+}
+
+/// Database schema and migration files across common ecosystems.
+fn detect_schema_files(root: &Path, files: &[PathBuf]) -> Vec<String> {
+    let mut out = BTreeSet::new();
+    for candidate in [
+        "prisma/schema.prisma",
+        "schema.prisma",
+        "diesel.toml",
+        "alembic.ini",
+        "migrations",
+        "db/migrate",
+        "database/migrations",
+        "src/main/resources/db/migration",
+        "Migrations",
+        "schema.sql",
+        "db/schema.rb",
+    ] {
+        if root.join(candidate).exists() {
+            out.insert(candidate.to_string());
+        }
+    }
+    for rel in files {
+        let lower = rel.to_string_lossy().to_lowercase();
+        let name = rel.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        if (lower.contains("migration")
+            || lower.contains("/migrate/")
+            || lower.contains("migrations/"))
+            && (name.ends_with(".sql")
+                || name.ends_with(".py")
+                || name.ends_with(".rb")
+                || name.ends_with(".ts")
+                || name.ends_with(".js")
+                || name.ends_with(".java")
+                || name.ends_with(".cs")
+                || name.ends_with(".go")
+                || name.ends_with(".php")
+                || matches!(name, "schema.sql" | "schema.prisma"))
+        {
+            out.insert(rel.to_string_lossy().to_string());
+        }
+    }
+    out.into_iter().take(80).collect()
+}
+
+/// Describe the repository's shape without pretending to be an architecture
+/// oracle. Each note is a short, checkable observation.
+fn detect_architecture(
+    root: &Path,
+    files: &[PathBuf],
+    build_systems: &[String],
+    test_roots: &[String],
+) -> Vec<String> {
+    let mut notes = Vec::new();
+    let manifests = files
+        .iter()
+        .filter(|p| {
+            matches!(
+                p.file_name().and_then(|n| n.to_str()).unwrap_or_default(),
+                "Cargo.toml"
+                    | "package.json"
+                    | "go.mod"
+                    | "pyproject.toml"
+                    | "pom.xml"
+                    | "build.gradle"
+                    | "composer.json"
+            )
+        })
+        .count();
+    if manifests > 1 {
+        notes.push(format!("multi-package workspace ({manifests} manifests)"));
+    }
+    for (dir, label) in [
+        ("api", "api layer"),
+        ("domain", "domain layer"),
+        ("infrastructure", "infrastructure layer"),
+        ("infra", "infrastructure layer"),
+        ("adapters", "adapters layer"),
+        ("usecases", "use-case layer"),
+        ("handlers", "handlers layer"),
+        ("models", "models"),
+        ("services", "services"),
+        ("routes", "routes"),
+    ] {
+        if root.join("src").join(dir).is_dir() || root.join(dir).is_dir() {
+            notes.push(label.to_string());
+        }
+    }
+    if root.join("bin").is_dir() {
+        notes.push("cli entrypoints under bin/".into());
+    }
+    if root.join("Dockerfile").is_file() || root.join("docker-compose.yml").is_file() {
+        notes.push("containerized service".into());
+    }
+    if root.join("crates").is_dir() {
+        notes.push("rust workspace (crates/)".into());
+    }
+    if root.join("packages").is_dir() {
+        notes.push("js/ts workspace (packages/)".into());
+    }
+    if !test_roots.is_empty() {
+        notes.push(format!("tests in {}", test_roots.join(", ")));
+    }
+    if build_systems.iter().any(|b| b == "cmake" || b == "bazel") {
+        notes.push("native build system".into());
+    }
+    notes
+}
+
+/// One public API change found in a diff.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiChange {
+    pub path: String,
+    /// `removed`, `added`, or `changed`.
+    pub kind: String,
+    pub symbol: String,
+    pub line: u64,
+}
+
+/// Detect public API changes in the working-tree diff for `paths` (or the
+/// whole diff when `paths` is empty).
+///
+/// Detection is textual and conservative: a removed line that declares a
+/// public item is a removal; adding the same symbol elsewhere is a change.
+pub fn public_api_changes(root: &Path, paths: &[String], staged: bool) -> Vec<ApiChange> {
+    let mut args: Vec<String> = vec!["diff".into(), "--unified=0".into(), "--no-color".into()];
+    if staged {
+        args.push("--cached".into());
+    }
+    if !paths.is_empty() {
+        args.push("--".into());
+        args.extend(paths.iter().cloned());
+    }
+    let args_ref: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    let Ok(diff) = crate::git::git(root, &args_ref) else {
+        return Vec::new();
+    };
+    parse_api_diff(&diff)
+}
+
+/// Parse a unified diff for public declarations that were removed or added.
+pub fn parse_api_diff(diff: &str) -> Vec<ApiChange> {
+    let mut removed: Vec<ApiChange> = Vec::new();
+    let mut added: Vec<ApiChange> = Vec::new();
+    let mut path = String::new();
+    let mut old_line: u64 = 0;
+    let mut new_line: u64 = 0;
+    for line in diff.lines() {
+        if let Some(rest) = line.strip_prefix("+++ b/") {
+            path = rest.trim().to_string();
+            continue;
+        }
+        if line.starts_with("@@") {
+            let (old_start, new_start) = parse_hunk_line(line).unwrap_or((1, 1));
+            old_line = old_start;
+            new_line = new_start;
+            continue;
+        }
+        if line.starts_with("---") || line.starts_with("+++") || line.starts_with("diff ") {
+            continue;
+        }
+        if let Some(text) = line.strip_prefix('-') {
+            if let Some(symbol) = public_declaration(text) {
+                removed.push(ApiChange {
+                    path: path.clone(),
+                    kind: "removed".into(),
+                    symbol,
+                    line: old_line,
+                });
+            }
+            old_line += 1;
+        } else if let Some(text) = line.strip_prefix('+') {
+            if let Some(symbol) = public_declaration(text) {
+                added.push(ApiChange {
+                    path: path.clone(),
+                    kind: "added".into(),
+                    symbol,
+                    line: new_line,
+                });
+            }
+            new_line += 1;
+        } else if line.starts_with(' ') {
+            old_line += 1;
+            new_line += 1;
+        }
+    }
+    // A symbol removed and re-added is a signature/implementation change.
+    let added_names: BTreeSet<(String, String)> = added
+        .iter()
+        .map(|c| (c.path.clone(), c.symbol.clone()))
+        .collect();
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for change in removed {
+        if !seen.insert((change.path.clone(), change.symbol.clone())) {
+            continue;
+        }
+        let mut change = change;
+        if added_names.contains(&(change.path.clone(), change.symbol.clone())) {
+            change.kind = "changed".into();
+        }
+        out.push(change);
+    }
+    out
+}
+
+fn parse_hunk_line(line: &str) -> Option<(u64, u64)> {
+    let mut parts = line.split_whitespace();
+    let _ = parts.next()?;
+    let old = parts.next()?.trim_start_matches('-');
+    let new = parts.next()?.trim_start_matches('+');
+    let old = old.split(',').next()?.parse().ok()?;
+    let new = new.split(',').next()?.parse().ok()?;
+    Some((old, new))
+}
+
+/// The name of a public declaration, when `line` declares one.
+fn public_declaration(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with('#') {
+        return None;
+    }
+    static PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
+    let patterns = PATTERNS.get_or_init(|| {
+        [
+            r"^\s*pub(?:\([^)]*\))?\s+(?:async\s+)?(?:unsafe\s+)?(?:const\s+)?(?:fn|struct|enum|trait|type|mod|union|static|const)\s+([A-Za-z_]\w*)",
+            r"^\s*export\s+(?:default\s+)?(?:declare\s+)?(?:async\s+)?(?:function|class|interface|type|enum|const|let|var)\s+([A-Za-z_$][\w$]*)",
+            r"^\s*(?:export\s+)?(?:public|protected)\s+(?:static\s+|final\s+|abstract\s+|virtual\s+|override\s+|sealed\s+|partial\s+|async\s+|readonly\s+)*(?:class|interface|enum|record|struct|void|[A-Z][\w<>,\[\]]*)\s+([A-Za-z_]\w*)\s*[({<]",
+            r"^\s*def\s+([A-Za-z_]\w*[?!]?)",
+            r"^\s*(?:public\s+|private\s+|protected\s+)?(?:static\s+)?function\s+([A-Za-z_]\w*)",
+            r"^func\s+(?:\([^)]*\)\s*)?([A-Z]\w*)",
+        ]
+        .iter()
+        .filter_map(|p| Regex::new(p).ok())
+        .collect()
+    });
+    for pattern in patterns {
+        if let Some(caps) = pattern.captures(trimmed) {
+            return Some(caps[1].to_string());
+        }
+    }
+    None
+}
+
 /// Whether a file name looks like a test file.
 pub fn is_test_file(path: &Path) -> bool {
     let name = path
@@ -587,8 +1165,19 @@ pub fn is_test_file(path: &Path) -> bool {
         || lower.ends_with(".test.js")
         || lower.ends_with(".spec.ts")
         || lower.ends_with(".spec.js")
+        || lower.ends_with(".spec.tsx")
         || lower.ends_with("_test.py")
         || lower.ends_with("_test.go")
+        || lower.ends_with("_test.rb")
+        || lower.ends_with("_spec.rb")
+        || lower.ends_with("test.java")
+        || lower.ends_with("tests.java")
+        || lower.ends_with("test.kt")
+        || lower.ends_with("tests.kt")
+        || lower.ends_with("test.cs")
+        || lower.ends_with("tests.cs")
+        || lower.ends_with("test.php")
+        || lower.ends_with(".spec.php")
     {
         return true;
     }
@@ -675,22 +1264,61 @@ pub fn dependency_graph(root: &Path) -> DepGraph {
             continue;
         };
         for target in imports_for(rel, &text) {
-            let Some(resolved) = resolve_import(root, rel, &target) else {
-                continue;
-            };
-            let to = resolved.to_string_lossy().replace('\\', "/");
-            if to == node {
-                continue;
-            }
-            if seen.insert((node.clone(), to.clone())) {
-                edges.push(DepEdge {
-                    from: node.clone(),
-                    to,
-                });
+            let targets = resolve_imports(root, rel, &target, &files);
+            for resolved in targets {
+                let to = resolved.to_string_lossy().replace('\\', "/");
+                if to == node {
+                    continue;
+                }
+                if seen.insert((node.clone(), to.clone())) {
+                    edges.push(DepEdge {
+                        from: node.clone(),
+                        to,
+                    });
+                }
             }
         }
     }
     DepGraph { nodes, edges }
+}
+
+/// Resolve one import. Package/namespace imports (C#, JVM) can name a
+/// directory rather than a file; those expand to the files below it so an
+/// impact analysis sees the dependency. The expansion is bounded.
+pub(crate) fn resolve_imports(
+    root: &Path,
+    from: &Path,
+    target: &str,
+    files: &[PathBuf],
+) -> Vec<PathBuf> {
+    if let Some(resolved) = resolve_import(root, from, target) {
+        return vec![resolved];
+    }
+    let Some(module) = target
+        .strip_prefix("cs:")
+        .or_else(|| target.strip_prefix("jvm:"))
+    else {
+        return Vec::new();
+    };
+    let package: PathBuf = module.split('.').filter(|part| !part.is_empty()).collect();
+    let package = package.to_string_lossy().replace('\\', "/");
+    if package.is_empty() {
+        return Vec::new();
+    }
+    let needle = format!("/{package}");
+    files
+        .iter()
+        .filter(|candidate| {
+            let path = candidate.to_string_lossy().replace('\\', "/");
+            let ext = candidate.extension().and_then(|e| e.to_str()).unwrap_or("");
+            matches!(ext, "cs" | "java" | "kt" | "scala")
+                && (path.starts_with(&package)
+                    || path.contains(&needle)
+                    || path.contains(&format!("/{package}/")))
+        })
+        .take(20)
+        .cloned()
+        .collect()
 }
 
 pub(crate) fn imports_for(path: &Path, text: &str) -> Vec<String> {
@@ -699,8 +1327,131 @@ pub(crate) fn imports_for(path: &Path, text: &str) -> Vec<String> {
         "typescript" | "javascript" => js_imports(text),
         "python" => python_imports(text),
         "go" => go_imports(text),
+        "java" | "kotlin" | "scala" => jvm_imports(text),
+        "csharp" => csharp_imports(text),
+        "c" | "cpp" | "objective-c" => c_imports(text),
+        "php" => php_imports(text),
+        "ruby" => ruby_imports(text),
         _ => Vec::new(),
     }
+}
+
+/// `import com.example.Foo;` / `import static ...` in JVM languages.
+fn jvm_imports(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix("import ") else {
+            continue;
+        };
+        let rest = rest.trim_start_matches("static ").trim();
+        let path = rest.trim_end_matches(';').trim();
+        if path.is_empty() || path.starts_with("java.") || path.starts_with("javax.") {
+            continue;
+        }
+        let path = path.trim_end_matches(".*");
+        if !path.is_empty() {
+            out.push(format!("jvm:{path}"));
+        }
+    }
+    out
+}
+
+/// `using Foo.Bar;` in C#, skipping framework namespaces.
+fn csharp_imports(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix("using ") else {
+            continue;
+        };
+        if rest.starts_with('(') || rest.starts_with("var ") || rest.starts_with("static ") {
+            continue;
+        }
+        let path = rest.trim_end_matches(';').trim();
+        let first = path.split('.').next().unwrap_or_default();
+        if path.is_empty() || matches!(first, "System" | "Microsoft" | "Windows") {
+            continue;
+        }
+        out.push(format!("cs:{path}"));
+    }
+    out
+}
+
+/// Local `#include "..."` directives. Angle-bracket includes are system
+/// headers and only resolved when the project has a matching file.
+fn c_imports(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix("#include") else {
+            continue;
+        };
+        let rest = rest.trim();
+        if let Some(name) = rest.strip_prefix('"').and_then(|r| r.split('"').next()) {
+            if !name.is_empty() {
+                out.push(format!("inc:{name}"));
+            }
+        } else if let Some(name) = rest.strip_prefix('<').and_then(|r| r.split('>').next()) {
+            if !name.is_empty() {
+                out.push(format!("sysinc:{name}"));
+            }
+        }
+    }
+    out
+}
+
+/// `use App\Models\User;`, `require_once 'x.php'`, `include 'x.php'`.
+fn php_imports(text: &str) -> Vec<String> {
+    static REQUIRE: OnceLock<Regex> = OnceLock::new();
+    let require = REQUIRE.get_or_init(|| {
+        Regex::new(r#"(?:require|include)(?:_once)?\s*\(?\s*['"]([^'"]+)['"]"#)
+            .expect("valid regex")
+    });
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("use ") {
+            let path = rest.trim_end_matches(';').trim();
+            let path = path.strip_prefix("function ").unwrap_or(path);
+            let path = path.strip_prefix('\\').unwrap_or(path);
+            if !path.is_empty() {
+                out.push(format!("php:{path}"));
+            }
+        }
+        for caps in require.captures_iter(trimmed) {
+            let target = &caps[1];
+            if target.ends_with(".php") || target.starts_with('.') {
+                out.push(format!("inc:{target}"));
+            }
+        }
+    }
+    out
+}
+
+/// `require_relative "x"`, `require "x"`, `load "x"`.
+fn ruby_imports(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let (kind, rest) = if let Some(rest) = trimmed.strip_prefix("require_relative ") {
+            ("rb:", rest)
+        } else if let Some(rest) = trimmed.strip_prefix("require ") {
+            ("rb:lib:", rest)
+        } else if let Some(rest) = trimmed.strip_prefix("load ") {
+            ("rb:", rest)
+        } else {
+            continue;
+        };
+        if let Some(target) = quoted(rest) {
+            if kind == "rb:lib:" {
+                out.push(format!("rb:lib:{target}"));
+            } else {
+                out.push(format!("{kind}{target}"));
+            }
+        }
+    }
+    out
 }
 
 fn rust_imports(path: &Path, text: &str) -> Vec<String> {
@@ -861,6 +1612,94 @@ pub(crate) fn resolve_import(root: &Path, from: &Path, target: &str) -> Option<P
             }
         }
         return None;
+    } else if let Some(module) = target.strip_prefix("jvm:") {
+        let parts: Vec<&str> = module.split('.').filter(|p| !p.is_empty()).collect();
+        if parts.is_empty() {
+            return None;
+        }
+        let rel: PathBuf = parts.iter().collect();
+        // The package path can sit below any source root (`src/main/java`,
+        // `src/main/kotlin`, or the workspace root).
+        let mut out = Vec::new();
+        let mut base = Some(from_dir);
+        while let Some(dir) = base {
+            for ext in ["java", "kt", "scala"] {
+                out.push(dir.join(&rel).with_extension(ext));
+            }
+            base = dir.parent();
+            if dir.as_os_str().is_empty() {
+                break;
+            }
+        }
+        for ext in ["java", "kt", "scala"] {
+            out.push(rel.with_extension(ext));
+        }
+        out
+    } else if let Some(module) = target.strip_prefix("cs:") {
+        let parts: Vec<&str> = module.split('.').filter(|p| !p.is_empty()).collect();
+        if parts.is_empty() {
+            return None;
+        }
+        let rel: PathBuf = parts.iter().collect();
+        let mut out = vec![rel.with_extension("cs")];
+        if parts.len() > 1 {
+            let stripped: PathBuf = parts[1..].iter().collect();
+            out.push(stripped.with_extension("cs"));
+        }
+        out
+    } else if let Some(name) = target.strip_prefix("inc:") {
+        let mut out = vec![
+            from_dir.join(name),
+            PathBuf::from(name),
+            PathBuf::from("include").join(name),
+            PathBuf::from("src").join(name),
+        ];
+        if !name.ends_with(".php") {
+            out.push(from_dir.join(format!("{name}.php")));
+        }
+        out
+    } else if let Some(name) = target.strip_prefix("sysinc:") {
+        vec![PathBuf::from("include").join(name), PathBuf::from(name)]
+    } else if let Some(module) = target.strip_prefix("php:") {
+        let parts: Vec<&str> = module.split('\\').filter(|p| !p.is_empty()).collect();
+        if parts.is_empty() {
+            return None;
+        }
+        let mut out = Vec::new();
+        let rel: PathBuf = parts.iter().collect();
+        out.push(rel.with_extension("php"));
+        if parts.len() > 1 {
+            // PSR-4 roots commonly map the first namespace segment to `src/`
+            // or `app/`, so try the path without it as well.
+            let stripped: PathBuf = parts[1..].iter().collect();
+            out.push(PathBuf::from("src").join(&stripped).with_extension("php"));
+            out.push(PathBuf::from("app").join(&stripped).with_extension("php"));
+            out.push(stripped.with_extension("php"));
+        }
+        out
+    } else if let Some(module) = target.strip_prefix("rb:") {
+        let (module, under_lib) = match module.strip_prefix("lib:") {
+            Some(rest) => (rest, true),
+            None => (module, false),
+        };
+        let mut candidates = Vec::new();
+        let with_ext = |p: PathBuf| {
+            if p.extension().is_some() {
+                p
+            } else {
+                p.with_extension("rb")
+            }
+        };
+        if module.starts_with('.') {
+            candidates.push(with_ext(crate::security::normalize(&from_dir.join(module))));
+        } else if under_lib {
+            candidates.push(with_ext(PathBuf::from("lib").join(module)));
+            candidates.push(with_ext(PathBuf::from(module)));
+        } else {
+            candidates.push(with_ext(from_dir.join(module)));
+            candidates.push(with_ext(PathBuf::from(module)));
+        }
+        candidates
     } else if target.starts_with('.') {
         let joined = crate::security::normalize(&from_dir.join(target));
         let mut out = vec![joined.clone()];
@@ -1063,6 +1902,200 @@ mod tests {
         assert!(is_test_file(Path::new("src/a_test.rs")));
         assert!(is_test_file(Path::new("src/a.test.ts")));
         assert!(is_test_file(Path::new("pkg/test_a.py")));
+        assert!(is_test_file(Path::new("src/test/java/AppTest.java")));
+        assert!(is_test_file(Path::new("src/App.Tests.cs")));
+        assert!(is_test_file(Path::new("spec/user_spec.rb")));
         assert!(!is_test_file(Path::new("src/a.rs")));
+    }
+
+    fn multi_language_project() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("harmus-repo-ml-{}", crate::util::short_id()));
+        std::fs::create_dir_all(dir.join("src/main/java/com/example/app")).unwrap();
+        std::fs::create_dir_all(dir.join("src/main/java/com/example/util")).unwrap();
+        std::fs::create_dir_all(dir.join("src/Models")).unwrap();
+        std::fs::create_dir_all(dir.join("lib/demo")).unwrap();
+        std::fs::create_dir_all(dir.join("src/Demo")).unwrap();
+        std::fs::create_dir_all(dir.join("include/demo")).unwrap();
+        std::fs::create_dir_all(dir.join("src/Demo/Models")).unwrap();
+        std::fs::create_dir_all(dir.join("migrations")).unwrap();
+        std::fs::write(
+            dir.join("src/main/java/com/example/app/Main.java"),
+            "package com.example.app;\nimport com.example.util.Helper;\npublic class Main {}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/main/java/com/example/util/Helper.java"),
+            "package com.example.util;\npublic class Helper {}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/Models/User.php"),
+            "<?php\nnamespace App\\Models;\nclass User {}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/Controller.php"),
+            "<?php\nuse App\\Models\\User;\nrequire_once 'Models/User.php';\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("lib/demo/user.rb"), "class User\nend\n").unwrap();
+        std::fs::write(dir.join("lib/demo/app.rb"), "require_relative 'user'\n").unwrap();
+        std::fs::write(
+            dir.join("src/Demo/Program.cs"),
+            "using Demo.Models;\nclass Program { static void Main() {} }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/Demo/Models/User.cs"),
+            "namespace Demo.Models;\npublic class User {}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("include/demo/api.h"),
+            "#pragma once\nint api(void);\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/main.c"),
+            "#include \"demo/api.h\"\n#include <stdio.h>\nint main(void){return api();}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("composer.json"),
+            r#"{"require":{"php":"^8.2","laravel/framework":"^10.0"}}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("Gemfile"), "gem \"rails\", \"~> 7.0\"\n").unwrap();
+        std::fs::write(
+            dir.join("build.gradle"),
+            "dependencies {\n  implementation(\"org.springframework.boot:spring-boot-starter-web:3.2.0\")\n}\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("openapi.yaml"), "openapi: 3.0.0\n").unwrap();
+        std::fs::write(
+            dir.join("migrations/001_init.sql"),
+            "create table users(id int);\n",
+        )
+        .unwrap();
+        dir
+    }
+
+    #[test]
+    fn resolves_jvm_php_ruby_csharp_and_c_imports() {
+        let dir = multi_language_project();
+        let graph = dependency_graph(&dir);
+        let has = |from: &str, to: &str| {
+            graph
+                .edges
+                .iter()
+                .any(|edge| edge.from == from && edge.to == to)
+        };
+        assert!(
+            has(
+                "src/main/java/com/example/app/Main.java",
+                "src/main/java/com/example/util/Helper.java"
+            ),
+            "{:?}",
+            graph.edges
+        );
+        assert!(
+            has("src/Controller.php", "src/Models/User.php"),
+            "{:?}",
+            graph.edges
+        );
+        assert!(
+            has("lib/demo/app.rb", "lib/demo/user.rb"),
+            "{:?}",
+            graph.edges
+        );
+        assert!(
+            has("src/Demo/Program.cs", "src/Demo/Models/User.cs"),
+            "{:?}",
+            graph.edges
+        );
+        assert!(has("src/main.c", "include/demo/api.h"), "{:?}", graph.edges);
+        // System headers are not local dependencies.
+        assert!(!graph.edges.iter().any(|edge| edge.to.contains("stdio")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn detects_frameworks_build_systems_and_api_schema() {
+        let dir = multi_language_project();
+        let ov = overview(&dir);
+        assert!(
+            ov.frameworks.contains(&"Laravel".to_string()),
+            "{:?}",
+            ov.frameworks
+        );
+        assert!(
+            ov.frameworks.contains(&"Rails".to_string()),
+            "{:?}",
+            ov.frameworks
+        );
+        assert!(
+            ov.frameworks.contains(&"Spring Boot".to_string()),
+            "{:?}",
+            ov.frameworks
+        );
+        assert!(ov.build_systems.contains(&"gradle".to_string()));
+        assert!(ov.build_systems.contains(&"composer".to_string()));
+        assert!(ov.build_systems.contains(&"bundler".to_string()));
+        assert!(ov.api_surfaces.contains(&"openapi.yaml".to_string()));
+        assert!(ov
+            .schema_files
+            .iter()
+            .any(|file| file.contains("001_init.sql")));
+        assert!(ov
+            .architecture
+            .iter()
+            .any(|note| note.contains("multi-package")));
+        assert!(ov.dependencies.iter().any(|d| d == "laravel/framework"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn parses_public_api_changes_from_a_diff() {
+        let diff = "\
+diff --git a/src/lib.rs b/src/lib.rs
+index 111..222 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -10,0 +10,2 @@
++pub fn added_helper() {}
++fn private_helper() {}
+@@ -20,2 +21,1 @@ impl Thing {
+-pub fn removed_api(&self) {}
+-pub struct Gone;
++pub struct Gone;
+diff --git a/web/app.ts b/web/app.ts
+index 333..444 100644
+--- a/web/app.ts
++++ b/web/app.ts
+@@ -1,1 +1,1 @@
+-export function start() {}
++export function start(flag: boolean) {}
+";
+        let changes = parse_api_diff(diff);
+        assert!(
+            changes.iter().any(|c| c.path == "src/lib.rs"
+                && c.kind == "removed"
+                && c.symbol == "removed_api"),
+            "{changes:?}"
+        );
+        assert!(
+            changes
+                .iter()
+                .any(|c| c.kind == "changed" && c.symbol == "Gone"),
+            "{changes:?}"
+        );
+        assert!(
+            changes
+                .iter()
+                .any(|c| c.kind == "changed" && c.symbol == "start"),
+            "{changes:?}"
+        );
+        assert!(!changes.iter().any(|c| c.symbol == "private_helper"));
+        assert!(!changes.iter().any(|c| c.symbol == "added_helper"));
     }
 }

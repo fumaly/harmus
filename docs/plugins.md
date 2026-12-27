@@ -227,3 +227,25 @@ never break the agent loop.
   Throw and it becomes an error result the model can recover from.
 - Keep `execute` fast — the agent loop waits on it (5-minute timeout).
 - `inputSchema` is JSON Schema; the model sees it verbatim.
+
+## Compatibility and versioning
+
+- The SDK is `@fumaly/harmus-plugin-sdk` `0.9.0`. Its public surface is
+  `definePlugin`, `defineTool`, the permission helpers, and the event and
+  context types documented above. Everything else is internal and may change.
+- Plugins declare `permissions` in metadata. They are checked before load and
+  enforced at runtime: a tool that uses shell, network, or filesystem access it
+  did not declare is rejected. A plugin cannot widen its own permissions, and
+  a tool cannot reach outside the workspace root.
+- `harmus plugins validate [name]` reports metadata errors, unknown
+  permissions, and tools that collide with a built-in. It does not execute
+  plugin code to validate it.
+- JSON-RPC between the TypeScript layer and the Rust core is additive within a
+  major version: new methods and new event fields are introduced without
+  removing existing ones. Event consumers must ignore unknown fields. The
+  current protocol still serves v0.8.0 clients.
+- A plugin built against 0.8.0 runs on 0.9.0. `scripts/fetch-opentui-native.sh`
+  and the bundled core are the only native components; a plugin does not link
+  Rust code.
+- Plugin failures are reported per plugin and never stop the agent loop. A
+  failing hook is logged as a notice.

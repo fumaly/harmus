@@ -53,10 +53,24 @@ tags: rust, build
 | `status` | `active`, `proposed`/`draft`, or `disabled` |
 | `applies_to` | Languages or path patterns the skill targets |
 | `requires` | Commands or files the skill assumes exist |
+| `dependencies` | Other skills this one builds on; a missing dependency or a cycle is a validation error |
 | `tools` | Built-in tools the procedure uses |
 | `permissions` | Declared capabilities; informational only |
 | `min_harmus` | Minimum Harmus version |
 | `tags` | Free-form labels |
+
+## Examples
+
+`examples/skills/` ships two starting points: `verify-change` and
+`fix-failing-test` (which depends on the first). Copy them into
+`.harmus/skills/` to use them:
+
+```sh
+mkdir -p .harmus/skills
+cp examples/skills/*.md .harmus/skills/
+harmus skills validate
+harmus skills recommend "failing test in the parser"
+```
 
 ## Discovery and validation
 
@@ -69,12 +83,28 @@ of failing silently:
   tool is a **warning**.
 
 ```sh
-harmus skills                 # list with status and scope
-harmus skills validate        # per-skill diagnostics; exit 1 on errors
+harmus skills                      # list with status and scope
+harmus skills validate             # per-skill and catalog diagnostics; exit 1 on errors
+harmus skills recommend "fix a flaky test"
+harmus skills usage                # uses and success rate
 harmus skills show rust-development
 harmus skills disable rust-development
 harmus skills approve proposed/retry-flaky-tests
 ```
+
+`validate` first checks each skill, then the catalog: a `dependencies` entry
+naming a skill that does not exist, a dependency cycle, and the same name in
+both the project and global scope are errors. A skill cannot depend on itself.
+`requires` is different: it lists commands or files the procedure expects to
+exist, and a missing one blocks activation.
+
+`recommend` scores active skills against a task description using the name,
+description, tags, and `applies_to`, and explains the match. It is advisory; the
+agent still has to activate a skill before it applies.
+
+`usage` reads `.harmus/skills/usage.jsonl`, which records each activation with
+its session and whether the turn succeeded. It is how a skill's real track
+record is visible instead of assumed.
 
 The same information is available over JSON-RPC (`skills.list`,
 `skills.validate`, `skills.setStatus`) and with `--json` on the CLI.
@@ -103,7 +133,10 @@ proposal:
 - is written under `.harmus/skills/proposed/` with `status: proposed`;
 - never overwrites an existing skill, and refuses if the name already exists;
 - has credentials redacted before it is written;
-- is inert until a user changes its status, so nothing new runs automatically.
+- is inert until a user changes its status, so nothing new runs automatically;
+  `activate` on a non-active skill is an error, not a silent promotion;
+- cannot grant permissions or bypass a policy: `permissions` is informational,
+  and the tool's own guards still apply.
 
 Review proposals with `harmus skills show <name>` and accept them with
 `harmus skills approve <name>`, which rewrites only the `status:` line and

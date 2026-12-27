@@ -22,15 +22,18 @@ harmus [command] [flags] [args]
 | `sessions` | `list`, `show <id>`, `search <query>`, `resume <id>`, `rename <id> <name>`, `delete <id>`, `stats <id>` |
 | `plugins` | `list`, `info <name>`, `enable/disable <name>`, `validate [name]`, `config <name> [json]`, `create <name>`, `run <cmd> -- [args]` |
 | `config` | show merged config; `get <key>`; `set <key> <value> [--global]` |
-| `verify` | run detected checks and tests; exits 1 on failure |
+| `verify [paths…] [--repair] [--max-attempts n] [--json]` | run detected checks and tests; `--repair` runs a bounded fix loop; exits 1 on failure |
+| `evidence [--session id] [--json]` | latest structured verification evidence |
+| `deliver [paths…] [--commit --yes] [--review] [--json]` | prepare a commit proposal; commits only with explicit approval |
+| `trace [--session id] [--json]` | structured execution timeline for a session |
 | `review [--staged] [--focus text] [paths…]` | review changes without modifying files; exits 1 on high-severity findings |
 | `checkpoint [list\|restore] [--session id] [--force]` | inspect or restore agent-generated changes |
 | `map [--json]` | repository overview: languages, build, tests, entry points |
-| `index [--refresh] [--json]` | build or refresh the incremental repository index |
+| `index [--refresh] [--inspect] [--diagnose] [--json]` | build, inspect, or diagnose the incremental repository index |
 | `tasks [list\|show\|cancel\|retry] [--session id]` | inspect or change a session's task graph |
 | `workflows [list\|show\|run]` | reusable engineering workflows |
-| `skills [list\|show\|validate\|approve\|disable\|enable]` | project and global skills |
-| `memory [list\|search\|add\|forget\|prune]` | durable project memory |
+| `skills [list\|show\|validate\|recommend\|usage\|approve\|disable\|enable]` | project and global skills |
+| `memory [list\|search\|add\|correct\|verify\|diagnose\|forget\|prune]` | durable project memory |
 | `agents [--json]` | agent roles with mode, model, budgets, and limits |
 | `workspaces [list\|clean] [--json]` | isolated git worktrees per task and cleanup |
 | `artifacts [--session id] [--json]` | structured facts the agents reported |
@@ -65,6 +68,78 @@ files but failed its checks reports `verified: false`; a turn with no changes
 reports `verified: null`. The final result also includes a `report` object
 with the goal, changed files, commands, failed tool calls, verification, plan,
 and remaining issues. `harmus ask` exits 1 when that report is unsuccessful.
+
+## Verify, evidence, and repair
+
+```sh
+harmus verify                      # detect and run the project's checks
+harmus verify src/agent.rs         # note which paths changed (coverage)
+harmus verify --repair             # fix failures within the bounded loop
+harmus verify --repair --max-attempts 1
+harmus verify --json               # report plus evidence record
+```
+
+Verification writes one structured record per attempt to
+`.harmus/verification/<session>.jsonl`: the session, attempt, timestamp, duration,
+the check plan, every command with its exit code, duration, kind, and a
+redacted output excerpt, the files covered and changed, and `unverified` when
+no check ran. The record is the source of truth for coverage; a record from a
+different file set does not make the current tree verified.
+
+`--repair` is opt-in. It reads the failure, extracts file:line locations and
+the first meaningful error, and asks the agent, in the existing loop, for a
+root-cause fix. It stops when:
+
+- the same failure signature repeats (no identical retry),
+- the wall-clock budget (`repair.timeBudgetSecs`) is spent,
+- `repair.maxAttempts` is reached,
+- no check ran (there is nothing to repair against).
+
+After each attempt the working-tree diff is inspected; a repair that removed
+tests or assertions, or added skip markers, is escalated instead of accepted.
+Exit code is 1 while checks still fail.
+
+```sh
+harmus evidence                    # latest record, human readable
+harmus evidence --session 20261227-abc --json
+```
+
+The RPC method `evidence` returns the same record; `evidence` is listed in the
+capabilities reply.
+
+## Delivery
+
+```sh
+harmus deliver                     # inspect the working tree and print a proposal
+harmus deliver src/agent.rs        # name the files this session changed
+harmus deliver --review            # include a model review before proposing
+harmus deliver --commit --yes      # stage the proposed files and commit
+```
+
+`deliver` reports the branch, detached-HEAD/merge state, every changed file and
+its status code, the diffstat, whether verification covers those files, and the
+high-severity review findings. It builds a deterministic commit message (summary,
+files, verification result) and never invents a claim.
+
+The gate is deliberately conservative: it exits 1 when the tree is not ready,
+refuses to commit unverified changes, never stages a file that was not named,
+reports already-staged files instead of folding them in silently, and never
+pushes, tags, or publishes. Pre-existing user edits are left alone.
+
+## Trace
+
+```sh
+harmus trace                       # latest session
+harmus trace --session 20261227-abc
+harmus trace --json                # events plus a summary object
+```
+
+Tracing writes `.harmus/traces/<session>.jsonl`, one record per agent event:
+turns, tool start/end with duration and success, token usage, tasks, subagents,
+workflows, verification, compaction, artifacts, and notices. Fields are
+truncated and every string is passed through secret redaction. The file rotates
+at `observability.maxBytes` (default 8 MiB). Disable with
+`"observability": { "enabled": false }`.
 
 ## Review
 
@@ -133,14 +208,21 @@ workflow events plus the final report. See [orchestration.md](orchestration.md).
 ## Skills
 
 ```sh
-harmus skills                    # name, status, scope, description
-harmus skills validate           # diagnostics; exit 1 on errors
+harmus skills                     # name, status, scope, description
+harmus skills validate            # catalog diagnostics; exit 1 on errors
+harmus skills recommend "fix a flaky test"
+harmus skills usage               # uses and success rate per skill
 harmus skills show rust-development
-harmus skills approve my-skill   # activate a proposed skill
+harmus skills approve my-skill    # activate a proposed skill
 harmus skills disable my-skill
 ```
 
-`validate` prints errors and warnings per skill. See [skills.md](skills.md).
+`validate` checks each skill and then the catalog: a dependency on a missing
+skill, a dependency cycle, and a duplicate name across scopes are errors. A
+skill that is not active cannot be executed, so a proposed skill cannot run
+before approval. `recommend` ranks active skills by name, description, tags,
+and `applies_to`; `usage` reads `.harmus/skills/usage.jsonl`. See
+[skills.md](skills.md).
 
 ## Memory
 
@@ -148,13 +230,18 @@ harmus skills disable my-skill
 harmus memory                              # all entries with ids and sources
 harmus memory search "cargo test"          # scored matches
 harmus memory add "..." --kind convention --scope project
+harmus memory correct m-18f42d6604d9 "use cargo nextest"   # keeps the id
+harmus memory verify m-18f42d6604d9        # refresh the verification time
+harmus memory diagnose                     # duplicates, contradictions, stale, provenance, secrets
 harmus memory forget m-18f42d6604d9
 harmus memory prune                        # drop expired, unpinned entries
 ```
 
 Kinds: `architecture`, `module`, `dependency`, `convention`, `command`,
 `decision`, `issue`, `solution`, `note`. Scopes: `project`, `global`.
-Credential-shaped text is refused. See [memory.md](memory.md).
+Credential-shaped text is refused on write and flagged by `diagnose` for older
+records. `correct` records the new text and a correction time without changing
+the id, so references stay valid. See [memory.md](memory.md).
 
 ## Agents and autonomy
 
@@ -205,11 +292,17 @@ A server that fails to start is reported without stopping the others. See
 ```sh
 harmus index                 # incremental refresh, summary
 harmus index --refresh       # rebuild from scratch
+harmus index --inspect       # modules and symbols
+harmus index --diagnose      # state, version, stale entries, partial marker
 harmus index --json          # stats, files, edges, entry points, modules
 ```
 
-The index is cached under `.harmus/` and reused by impact analysis and the
-`project` tool. Unchanged files are not re-parsed.
+The index is cached under `.harmus/index/repo-index.json` and reused by impact
+analysis and the `project` tool. Unchanged files are reused, changed files are
+re-parsed, and removed files are dropped. A file-budget hit marks the index
+`partial`. A corrupt or version-mismatched index is reported and rebuilt
+instead of breaking the command. Deleting the file is always safe; the next
+run rebuilds it.
 
 ## Doctor
 
@@ -301,15 +394,18 @@ workflows that write files are disabled by default. See
 harmus-core rpc                    # stdio JSON-RPC server (used by the TS CLI)
 harmus-core ask <prompt> [--model id] [--cwd dir] [--json] [--max-turns n] [--resume id] [--verify]
 harmus-core plan <goal> [--model id] [--cwd dir] [--json]
-harmus-core verify [--cwd dir]
+harmus-core verify [paths...] [--repair] [--max-attempts n] [--cwd dir] [--json]
+harmus-core evidence [--session id] [--cwd dir] [--json]
+harmus-core deliver [paths...] [--commit --yes] [--review] [--cwd dir] [--json]
+harmus-core trace [--session id] [--cwd dir] [--json]
 harmus-core review [--staged] [--focus text] [paths...]
 harmus-core checkpoint [list|restore] [--session id] [--force]
 harmus-core map [--json]
-harmus-core index [--refresh] [--json] [--cwd dir]
+harmus-core index [--refresh] [--inspect] [--diagnose] [--json] [--cwd dir]
 harmus-core tasks [list|show|cancel|retry] [--session id] [--cwd dir]
 harmus-core workflows [list|show|run <name> <goal>] [--yes] [--json]
-harmus-core skills [list|show|validate|approve|disable|enable] [--json]
-harmus-core memory [list|search|add|forget|prune] [--json]
+harmus-core skills [list|show|validate|recommend|usage|approve|disable|enable] [--json]
+harmus-core memory [list|search|add|correct|verify|diagnose|forget|prune] [--json]
 harmus-core agents [--json]
 harmus-core autonomy [--json]
 harmus-core git [status|diff|summary] [--cwd dir]
@@ -355,6 +451,13 @@ Inside the TUI:
 | `/diff [path]` | show the current diff with added/removed coloring |
 | `/review` | run a read-only review and show findings |
 | `/checkpoint [restore]` | inspect checkpoints or restore agent changes |
+| `/verify` | run the project's checks and record evidence |
+| `/evidence` | latest verification record with commands and exit codes |
+| `/trace` | structured timeline of this session's events |
+| `/deliver` | prepare a commit proposal; committing stays in the CLI |
+| `/project` | languages, tooling, index state, memory and skill counts, verification state |
+| `/skills [task]` | list skills and usage, or recommend one for a task |
+| `/memory [diagnose]` | inspect project memory or its quality checks |
 | `/find <text>` | search user and assistant messages, jump to the first match, and highlight matches; `/find next` and `/find prev` step through matches, and `/find clear` ends the search and restores the previous position. Quote the query to search for a reserved word |
 | `/clear` | clear the transcript view; cancels a running turn first |
 

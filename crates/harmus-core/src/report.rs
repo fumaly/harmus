@@ -309,6 +309,8 @@ mod tests {
             ok: false,
             skipped: false,
             commands: vec![CommandOutcome {
+                cancelled: false,
+                truncated: false,
                 command: "cargo test".into(),
                 ok: false,
                 exit: Some(1),

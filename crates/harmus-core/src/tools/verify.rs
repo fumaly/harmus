@@ -39,6 +39,23 @@ impl Tool for VerifyTool {
         );
         if let Some(session) = &ctx.session {
             session.record_verification(&report);
+            let attempt = session
+                .latest_evidence()
+                .map(|evidence| evidence.attempt + 1)
+                .unwrap_or(1);
+            let evidence = crate::evidence::VerificationEvidence::from_report(
+                &session.id,
+                &report,
+                None,
+                &[],
+                attempt,
+            );
+            if let Err(error) = session.record_evidence(&evidence) {
+                return ToolResult::err(format!(
+                    "{}\nverification evidence could not be saved: {error}",
+                    report.render()
+                ));
+            }
         }
         let rendered = report.render();
         if report.skipped {

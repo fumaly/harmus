@@ -77,38 +77,40 @@ harmus                         # launch the interactive TUI
 harmus ask "summarize this repo"   # or run a one-shot task
 ```
 
-## What's new in 0.8.0
+## What's new in 0.9.0
 
-- **Eleven specialized agents that coordinate.** `research`, `planning`,
-  `architecture`, `coding`, `frontend`, `backend`, `testing`, `debugging`,
-  `security`, `review`, and `documentation` roles, each with its own model,
-  tool set, token budget, and deadline. Agents exchange structured artifacts
-  (`research`, `requirements`, `decision`, `ownership`, `test_result`,
-  `blocker`, `integration`, `review`) instead of loose prose, and the parent
-  validates a result before accepting it.
-- **Isolated parallel implementation.** Write tasks run in their own git
-  worktree, several at once when you enable it, so one agent cannot overwrite
-  another's work or your uncommitted edits. Changes are collected as patches
-  and integrated through explicit conflict, scope, and validity checks.
-- **A parent that supervises.** Stalled agents, agents that overrun a budget,
-  agents that report success without running the check they were given, and
-  agents that write outside their files are all caught and reported rather
-  than trusted.
-- **Independent review gate.** Code review runs as a read-only pass over the
-  actual diff, with severity, file, line, and a suggested fix. Set
-  `{"review": {"gate": "blocking"}}` and a critical finding stops integration.
-- **Per-role model routing with fallbacks.** Cheap models for cheap work, a
-  strong model for coding or review, and a validated fallback chain. A model
-  that cannot call tools is refused for a role that needs them.
-- **MCP tools.** Connect stdio Model Context Protocol servers, discover their
-  tools, and let the agent call them through the same permission and approval
-  path as every other external tool.
-- **A control center, not a log.** The TUI shows the task board with live
-  per-agent progress, isolation and integration status, `/agents`,
-  `/workspaces`, `/artifacts`, `/pause`, `/continue`, and `/cancel <task>`.
+- **Verification that leaves evidence.** Every verification writes a structured
+  record: the checks, their commands, exit codes, durations, output excerpts,
+  the files they covered, and what was skipped. `harmus evidence` shows it;
+  delivery refuses to treat an unverified tree as done.
+- **Bounded repair.** `harmus verify --repair` reads the failure, finds the
+  files and lines it points at, asks the agent for a root-cause fix, reruns the
+  checks, and stops on repeated failures, a time budget, or exhausted attempts.
+  A diff guard refuses repairs that delete tests or assertions or add skips.
+- **Delivery proposals, not surprise commits.** `harmus deliver` inspects the
+  working tree, checks verification coverage, counts high-severity review
+  findings, and prints a commit proposal. `--commit --yes` commits only the
+  named files, never stages unrelated or pre-existing changes, and never pushes.
+- **Honest project memory.** Entries carry provenance, a verification time,
+  confidence, pinning and expiry. `harmus memory diagnose` reports duplicates,
+  contradictions, stale entries, missing provenance, and credential-shaped
+  text; `memory correct` keeps the id.
+- **Validated, ranked skills.** `skills validate` checks the whole catalog for
+  missing dependencies, cycles, and duplicate names. `skills recommend` ranks
+  what fits a task, `skills usage` reports real use, and proposed skills stay
+  inactive until approved.
+- **Better project intelligence.** Import resolution for JVM, C#, PHP, Ruby and
+  C/C++, comment-aware symbol search, reverse-dependency and related-test
+  impact analysis, partial-index marking, `index --inspect` and `--diagnose`.
+- **An execution trace you can read.** `harmus trace` summarises turns, tool
+  calls, durations, failures, tokens, and verification outcomes from a redacted
+  per-session JSONL trace.
+- **The TUI as an engineering workspace.** `/project`, `/evidence`, `/trace`,
+  `/deliver`, `/skills`, and `/memory` show the state of the work without
+  blocking the prompt.
 
-Full details: [v0.8.0 release notes](docs/releases/v0.8.0.md) and
-[v0.8.0 audit](docs/releases/v0.8.0-audit.md).
+Full details: [v0.9.0 release notes](docs/releases/v0.9.0.md) and
+[v0.9.0 audit](docs/releases/v0.9.0-audit.md).
 
 ## What is Harmus?
 
@@ -189,7 +191,7 @@ overwriting another task's work.
 | Integration | overlap, scope, user-change, and patch validity checks; no blind overwrite | always on |
 | Review gate | independent read-only review over the diff, blocking or advisory | `review.gate: "advisory"` |
 
-| Workflows | feature development, bug investigation, refactoring, code review, test generation, documentation | `workflows.enabled: true`, approval required |
+| Workflows | feature development, bug investigation, refactoring, code review, test generation, documentation, security investigation, release delivery | `workflows.enabled: true`, approval required |
 | MCP | external tool servers over stdio, permission- and approval-gated | `mcp.enabled: false` |
 | Skills | reusable Markdown procedures with validation and activation checks | `skills.enabled: true` |
 | Memory | curated project facts, deduplicated, secret-free, persisted | `memory.enabled: true` |
@@ -308,15 +310,18 @@ The Plugin Development SDK ships in-repo at [`packages/harmus-plugin-sdk`](packa
 | `harmus tui [--model id]` | Same, explicit; `--model` switches providers live |
 | `harmus ask\|run "task"` | One-shot request with the full loop, tools, and plugins (`--plan`, `--plan-only`, `--resume`, `--no-verify`, `--json`) |
 | `harmus plan "task"` | Produce a structured plan without modifying files |
-| `harmus verify` | Run detected checks and tests; exit 1 when they fail |
+| `harmus verify` | Run detected checks and tests; `--repair` fixes failures within a bounded loop; exit 1 when they fail |
+| `harmus evidence [--session id] [--json]` | Latest structured verification record |
+| `harmus deliver [paths…] [--commit --yes] [--review]` | Prepare a commit proposal; commit only with explicit approval |
+| `harmus trace [--session id] [--json]` | Structured execution timeline for a session |
 | `harmus review [--staged] [--focus text] [paths…]` | Read-only review of the current changes |
 | `harmus checkpoint [list\|restore]` | Inspect or restore agent-generated changes |
 | `harmus map [--json]` | Repository languages, build systems, tests, and entry points |
-| `harmus index [--refresh] [--json]` | Incremental repository index: files, imports, symbols, entry points |
+| `harmus index [--refresh] [--inspect] [--diagnose] [--json]` | Incremental repository index: state, files, imports, symbols, entry points |
 | `harmus tasks [list\|show\|cancel\|retry]` | Inspect or change a session's task graph |
 | `harmus workflows [list\|show\|run]` | Run a reusable engineering workflow |
-| `harmus skills [list\|show\|validate\|approve\|disable]` | Project and global skills |
-| `harmus memory [list\|search\|add\|forget\|prune]` | Durable project memory |
+| `harmus skills [list\|show\|validate\|recommend\|usage\|approve\|disable]` | Project and global skills |
+| `harmus memory [list\|search\|add\|correct\|verify\|diagnose\|forget\|prune]` | Durable project memory |
 | `harmus agents [--json]` | Subagent roles and delegation limits |
 | `harmus autonomy [--json]` | Autonomy level and approval policy |
 | `harmus models [--set id]` | Model catalog and selection |
@@ -374,6 +379,17 @@ send one real request to the configured model.
 - **Checks do not run**: run `harmus verify` to see the detected commands, and
   set `verify.commands` or `verify.testCommands` in `.harmus/settings.json` if
   detection missed your toolchain.
+- **A change looks verified but delivery refuses it**: run `harmus evidence`.
+  A record that did not cover the current files is `unverified`; run
+  `harmus verify` on the changed paths.
+- **Repair keeps stopping**: it stops on a repeated failure signature, a time
+  budget, or the attempt limit on purpose. The message says which one; fix the
+  environmental cause or raise `repair.maxAttempts`.
+- **The index looks wrong or stale**: `harmus index --diagnose` reports stale
+  entries and version mismatches; `--refresh` rebuilds. `--inspect` shows
+  modules and symbols.
+- **A turn behaved oddly**: `harmus trace` shows the tool calls, durations, and
+  failures; `harmus trace --json` is machine-readable.
 
 More detail, including terminal recovery commands, is in
 [docs/cli-reference.md](docs/cli-reference.md#terminal-troubleshooting) and

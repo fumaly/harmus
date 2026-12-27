@@ -187,6 +187,62 @@ pub fn validate(workflow: &Workflow) -> Vec<String> {
             }
         }
     }
+    if !workflow.version.is_empty()
+        && !workflow
+            .version
+            .split('.')
+            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+    {
+        issues.push(format!(
+            "version `{}` is not numeric dot form (expected x.y.z)",
+            workflow.version
+        ));
+    }
+    issues.extend(cycle_issues(workflow, &ids));
+    issues
+}
+
+fn cycle_issues(workflow: &Workflow, ids: &[&str]) -> Vec<String> {
+    fn walk(
+        step: &str,
+        workflow: &Workflow,
+        visiting: &mut Vec<String>,
+        done: &mut Vec<String>,
+        issues: &mut Vec<String>,
+    ) {
+        if done.iter().any(|item| item == step) {
+            return;
+        }
+        if visiting.iter().any(|item| item == step) {
+            let cycle = visiting
+                .iter()
+                .skip_while(|item| item.as_str() != step)
+                .cloned()
+                .chain(std::iter::once(step.to_string()))
+                .collect::<Vec<_>>()
+                .join(" -> ");
+            let issue = format!("dependency cycle: {cycle}");
+            if !issues.contains(&issue) {
+                issues.push(issue);
+            }
+            return;
+        }
+        let Some(node) = workflow.steps.iter().find(|node| node.id == step) else {
+            return;
+        };
+        visiting.push(step.to_string());
+        for dependency in &node.depends_on {
+            walk(dependency, workflow, visiting, done, issues);
+        }
+        visiting.pop();
+        done.push(step.to_string());
+    }
+    let mut issues = Vec::new();
+    let mut done = Vec::new();
+    for id in ids {
+        let mut visiting = Vec::new();
+        walk(id, workflow, &mut visiting, &mut done, &mut issues);
+    }
     issues
 }
 
@@ -199,6 +255,8 @@ pub fn builtins() -> Vec<Workflow> {
         code_review(),
         test_generation(),
         documentation(),
+        security_investigation(),
+        release_delivery(),
     ]
 }
 
@@ -621,6 +679,104 @@ pub fn run(
     Ok(orchestrator::run_plan(
         session, config, &mut plan, provider, settings, approve, emit,
     ))
+}
+
+fn security_investigation() -> Workflow {
+    workflow(
+        "security-investigation",
+        "Look for vulnerabilities, unsafe APIs, and permission gaps, then propose and verify fixes",
+        vec![
+            step(
+                "threat-model",
+                "Map the attack surface",
+                AgentRole::Security,
+                "Identify entry points, untrusted inputs, authentication and authorization boundaries, and the data that matters. Cite files and line numbers.",
+                &[],
+                &[],
+            ),
+            step(
+                "scan",
+                "Scan for dangerous patterns",
+                AgentRole::Security,
+                "Look for injection sinks, unsafe deserialization, path traversal, secret handling, shell construction, and dependency risks. Report evidence, not suspicion.",
+                &["threat-model"],
+                &[],
+            ),
+            step(
+                "verify",
+                "Confirm the findings",
+                AgentRole::Research,
+                "For each candidate finding, confirm whether the dangerous input can actually reach the sink. Drop the ones that cannot.",
+                &["scan"],
+                &[],
+            ),
+            step(
+                "remediate",
+                "Implement the fixes",
+                AgentRole::Coding,
+                "Fix the confirmed issues with the smallest safe change, and add regression tests that fail without the fix.",
+                &["verify"],
+                &["verify"],
+            ),
+            step(
+                "review",
+                "Review the remediation",
+                AgentRole::Review,
+                "Check that the fix closes the issue without weakening safeguards, and that no tests were disabled.",
+                &["remediate"],
+                &["verify"],
+            ),
+            step(
+                "report",
+                "Report residual risk",
+                AgentRole::Documentation,
+                "Summarize what was fixed, what remains, and which checks were not run.",
+                &["review"],
+                &[],
+            ),
+        ],
+    )
+}
+
+fn release_delivery() -> Workflow {
+    workflow(
+        "release-delivery",
+        "Verify the working tree, review the diff, prepare a commit proposal, and report readiness",
+        vec![
+            step(
+                "inspect",
+                "Inspect the working tree",
+                AgentRole::Research,
+                "List every changed file, separate pre-existing user changes from session changes, and summarize the intent of each change.",
+                &[],
+                &[],
+            ),
+            step(
+                "verify",
+                "Run the project checks",
+                AgentRole::Testing,
+                "Run the build, lint, and test commands that apply to the changed files. Record the commands and their exit codes.",
+                &["inspect"],
+                &["verify"],
+            ),
+            step(
+                "review",
+                "Review the diff",
+                AgentRole::Review,
+                "Review the change for correctness, security, and missing tests. Report high-severity findings explicitly.",
+                &["verify"],
+                &[],
+            ),
+            step(
+                "propose",
+                "Prepare the delivery report",
+                AgentRole::Documentation,
+                "Produce a commit message proposal, list affected files and checks, and state remaining risks. Do not commit or push.",
+                &["review"],
+                &[],
+            ),
+        ],
+    )
 }
 
 #[cfg(test)]
