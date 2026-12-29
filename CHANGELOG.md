@@ -24,6 +24,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Release archives are written by portable Python tar/zip writers, and the
+  archive verifier falls back to Python for checksums and zip extraction;
+  macOS BSD tar (`--sort=name`) and Windows runners without `zip` no longer
+  fail the build
 - The release matrix uses the current GitHub-hosted macOS labels
   (`macos-15-intel`, `macos-15`); `macos-13` and `macos-14` were retired, so the
   macOS builds could not be scheduled

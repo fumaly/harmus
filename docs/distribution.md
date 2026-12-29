@@ -75,8 +75,8 @@ sha256sum -c SHA256SUMS --ignore-missing
 
 ## Build reproducibility
 
-- `SOURCE_DATE_EPOCH` is set from the commit time; archive members are touched
-  to it and tar runs with `--sort=name --owner=0 --group=0 --numeric-owner`.
+- `SOURCE_DATE_EPOCH` is set from the commit time; the tar and zip writers add
+  entries in sorted order with fixed ownership and timestamps.
 - The JavaScript bundle is built once per platform with `bun build --target=bun`
   and is not minified differently per channel; `lib/bun` is the upstream runtime
   pinned in `scripts/bun-runtime.json`, verified by SHA-256 at build time.
