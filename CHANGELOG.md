@@ -6,7 +6,105 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- `.github/workflows/ci.yml`: format, lint, both test suites, version
+  consistency, an archive build, an installer upgrade, the self-managed updater
+  suite, and the JavaScript package installs run on every change to `main`
+- The updater suite covers Homebrew and Nix installations: both must report how
+  their owner updates Harmus and must leave the tree byte-identical
+
+### Removed
+
+- The Homebrew formula, its generation script, and its documentation from this
+  repository. Formulae for fumaly software, including Harmus, are maintained in
+  the separate [`fumaly/homebrew-tap`](https://github.com/fumaly/homebrew-tap)
+  repository, which reads `SHA256SUMS` from the published release. Harmus keeps
+  detecting a Homebrew prefix and never writes into it.
+
+### Fixed
+
+- CI and the release build export `OPENTUI_LIB_DIR` through `$GITHUB_ENV`, so
+  `cli`/`clippy` no longer fail with `OPENTUI_LIB_DIR is not set` when a later
+  step compiles the TUI; the release `build` job fetches the library it needs
+- `scripts/build-dist.sh` fetches the OpenTUI native library when
+  `OPENTUI_LIB_DIR` is unset, instead of failing inside `opentui-sys`
+- `scripts/build-dist.sh` honours `CARGO_TARGET_DIR`, so a build that pins its
+  own output directory (a release container, a Nix build) no longer packages
+  host binaries into the archive
+- `Dockerfile` takes `HARMUS_RELEASE_BASE`, the name the installer and the
+  documentation already used
+
+## [1.0.0] - 2026-12-29
+
+The first stable public release: one verified build distributed through npm,
+Bun, pnpm, Yarn, Homebrew, Docker, Nix, and the official installers, plus an
+update system that respects whoever installed Harmus.
+
+### Added
+
+- `harmus-launcher` (`crates/harmus-launcher`): the `harmus` entry point. It
+  finds the CLI bundle and the Bun runtime that ship beside it, so an installed
+  Harmus needs no toolchain on the host, then hands over the process
+- Universal release archive (`scripts/build-dist.sh`) with a fixed layout —
+  `bin/harmus`, `bin/harmus-core`, `bin/harmus-tui`, `lib/harmus.js`,
+  `lib/bun`, `lib/sdk`, `share/completions`, `share/licenses`, `VERSION`,
+  `harmus-manifest.json` — built per platform and named
+  `harmus-v<version>-<target>.tar.gz` (`.zip` on Windows)
+- npm distribution: `@fumaly/harmus` with per-platform optional dependencies
+  (`@fumaly/harmus-linux-x64`, `-linux-arm64`, `-macos-x64`, `-macos-arm64`,
+  `-windows-x64`) and a shim that resolves the right one under npm, Bun, pnpm,
+  and Yarn, including global installs behind a symlinked bin
+- Docker image (`ghcr.io/fumaly/harmus`) built from the same verified archive,
+  non-root, multi-architecture, with `docker-compose.yaml`
+- Homebrew support through the separate
+  [`fumaly/homebrew-tap`](https://github.com/fumaly/homebrew-tap) repository
+- Nix flake (`flake.nix`, `nix/package.nix`) with `packages.default`,
+  `packages.harmus`, `apps.default`, `apps.harmus`, and `devShells.default`.
+  Bun is a declared runtime dependency of the wrapper; OpenTUI native libraries
+  are pinned by hash
+- Update engine (`crates/harmus-core/src/update/`): release discovery with
+  channels and caching, evidence-based installation detection, package-manager
+  aware plans, SHA-256 verification, safe archive extraction, staged atomic
+  replacement with backups, rollback, and a read-only mode for source checkouts
+- `harmus update`, `--check`, `--yes`, `--version`, `--channel`, `--status`,
+  `--rollback`, `--json`, and the `/update` command in the TUI (check, install
+  with confirmation, rollback), plus an optional startup notice
+- `updates` configuration (`enabled`, `notify`, `channel`, `startupCheck`,
+  `checkIntervalHours`, `timeoutSeconds`) and `HARMUS_UPDATE_OFFLINE`
+- `harmus doctor` reports the installation source, prefix, update channel, and
+  update availability
+- Shell completions for bash, zsh, and fish
+- `install.sh`/`install.ps1` rewritten around the release archive: checksum
+  verification, staged replacement, verification of the new version, and a
+  read-only marker for source installs
+- Release automation: per-platform build matrix with on-platform smoke tests,
+  `SHA256SUMS`, a release manifest, SBOM, build provenance attestations, npm
+  publishing with provenance, and multi-arch GHCR images with a vulnerability
+  scan
+- Distribution tests: `scripts/tests/update-self-managed.sh` (check, download,
+  checksum, staged version, swap, rollback, checksum mismatch) and
+  `scripts/tests/install-js.sh` (npm, Bun, pnpm, Yarn global installs)
+- Documentation: `docs/installation.md`, `docs/updates.md`,
+  `docs/distribution.md`, `docs/docker.md`, `docs/nix.md`,
+  `docs/releases/v1.0.0.md`, and `docs/releases/v1.0.0-audit.md`
+
+### Changed
+
+- `harmus --version`, `harmus version`, `harmus-core version`, the TUI header,
+  the Docker labels, and npm metadata all report `1.0.0` from `VERSION`;
+  `scripts/check-version.sh` fails the build when they drift
+- `install.sh` no longer installs Bun or builds Rust for a normal install
+- The release archives carry the CLI, the SDK, the Bun runtime, completions, and
+  license notices instead of only the Rust binaries
+
+### Fixed
+
+- `crates/harmus-core/src/update/archive.rs`: the tar test helper wrote
+  seven-byte fields into eight-byte header slots, so the extraction test could
+  never pass; the whole suite is green again
+- The update panel no longer claims "you are running the latest release" when no
+  release metadata has been fetched yet
 
 ## [0.9.0] - 2026-12-27
 

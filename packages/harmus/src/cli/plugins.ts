@@ -67,7 +67,7 @@ const PLUGIN_PKG = (name: string) => `{
 	"main": "index.ts",
 	"keywords": ["harmus-plugin"],
 	"dependencies": {
-		"@fumaly/harmus-plugin-sdk": "workspace:0.9.0"
+		"@fumaly/harmus-plugin-sdk": "workspace:1.0.0"
 	}
 }
 `;

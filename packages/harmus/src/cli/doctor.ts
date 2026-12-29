@@ -64,12 +64,22 @@ export async function cmdDoctor(args: string[] = []): Promise<number> {
         console.log(bold(`Harmus doctor — v${VERSION}`));
 
         section("Runtime");
-        const bun = spawnSync("bun", ["--version"], { encoding: "utf8" });
+        // The CLI always runs on Bun, so report the runtime in use. A release
+        // ships its own Bun in `lib/`, and `harmus` puts it on HARMUS_BUN;
+        // only a source checkout needs Bun on PATH.
+        const bunVersion =
+                typeof Bun !== "undefined" && Bun.version
+                        ? Bun.version
+                        : (() => {
+                                  const probe = spawnSync("bun", ["--version"], { encoding: "utf8" });
+                                  return probe.status === 0 ? probe.stdout.trim() : null;
+                          })();
+        const bunSource = process.env.HARMUS_BUN ? " (bundled)" : "";
         check(
                 "bun",
-                bun.status === 0,
-                bun.status === 0
-                        ? `v${bun.stdout.trim()}`
+                bunVersion !== null,
+                bunVersion !== null
+                        ? `v${bunVersion}${bunSource}`
                         : "missing — install: curl -fsSL https://bun.sh/install | bash",
         );
 
@@ -158,6 +168,56 @@ export async function cmdDoctor(args: string[] = []): Promise<number> {
                         false,
                         `${agentDir} is not writable (${errorText(error)}) — set HARMUS_HOME to a writable path`,
                 );
+        }
+
+        // How this copy was installed decides how it updates; the update
+        // engine reports both, from its own cache when offline.
+        section("Installation");
+        const updateJson = core
+                ? spawnSync(core, ["update", "--status", "--json"], {
+                          encoding: "utf8",
+                          timeout: 10_000,
+                          stdio: ["ignore", "pipe", "ignore"],
+                  })
+                : null;
+        let installation: {
+                installation?: { display?: string; prefix?: string; selfManaged?: boolean };
+                channel?: string;
+                latest?: string | null;
+                updateAvailable?: boolean;
+                error?: string | null;
+        } | null = null;
+        if (updateJson && updateJson.status === 0 && updateJson.stdout) {
+                try {
+                        installation = JSON.parse(updateJson.stdout);
+                } catch {
+                        installation = null;
+                }
+        }
+        if (installation?.installation) {
+                const where = installation.installation;
+                check(
+                        "install",
+                        true,
+                        `${where.display} · ${where.prefix}${where.selfManaged ? " · self-managed" : " · updated by its package manager"}`,
+                );
+                const channel = installation.channel ?? "stable";
+                if (installation.updateAvailable && installation.latest) {
+                        warn(
+                                "updates",
+                                `${installation.latest} is available (channel ${channel}) — harmus update`,
+                        );
+                } else {
+                        check(
+                                "updates",
+                                true,
+                                installation.latest
+                                        ? `${channel} channel · newest known ${installation.latest}`
+                                        : `${channel} channel · no cached release metadata`,
+                        );
+                }
+        } else {
+                warn("updates", "install source could not be determined — harmus update --check");
         }
 
         section("Configuration");

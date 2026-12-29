@@ -1,0 +1,135 @@
+name: ci
+
+# Every gate the release workflow runs before it publishes, on every change, so
+# a broken main is caught before a tag is cut.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: "1.88.0"
+
+jobs:
+  checks:
+    name: rust and typescript
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rustfmt, clippy
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crates/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('crates/Cargo.lock') }}
+
+      - name: Fetch the OpenTUI native library
+        # Each `run:` step is its own shell, so the export is published to the
+        # job environment; otherwise the opentui-sys build script panics on the
+        # next step that compiles the TUI.
+        run: |
+          eval "$(sh scripts/fetch-opentui-native.sh)"
+          echo "OPENTUI_LIB_DIR=$OPENTUI_LIB_DIR" >> "$GITHUB_ENV"
+
+      - name: Format
+        run: cargo fmt --all --manifest-path crates/Cargo.toml -- --check
+
+      - name: Clippy
+        run: cargo clippy --manifest-path crates/Cargo.toml --all-targets -- -D warnings
+
+      - name: Rust tests
+        run: cargo test --manifest-path crates/Cargo.toml --locked
+
+      - name: JavaScript dependencies
+        run: bun install --frozen-lockfile
+
+      - name: TypeScript tests and typecheck
+        run: |
+          bun test
+          bun run build
+
+      - name: Version single source of truth
+        run: bash scripts/check-version.sh
+
+  distribution:
+    name: distribution scripts
+    # The archive build compiles release binaries for every crate, so it runs on
+    # main rather than on every pull request.
+    if: github.event_name != 'pull_request'
+    needs: checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+
+      - name: Fetch the OpenTUI native library
+        # Each `run:` step is its own shell, so the export is published to the
+        # job environment; otherwise the opentui-sys build script panics on the
+        # next step that compiles the TUI.
+        run: |
+          eval "$(sh scripts/fetch-opentui-native.sh)"
+          echo "OPENTUI_LIB_DIR=$OPENTUI_LIB_DIR" >> "$GITHUB_ENV"
+
+      - name: JavaScript dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build the linux archive
+        run: bash scripts/build-dist.sh --target linux-x64
+
+      - name: Validate the archive
+        run: |
+          ARCHIVE="$(ls dist/harmus-v*-linux-x64.tar.gz)"
+          for entry in ./bin/harmus ./bin/harmus-core ./bin/harmus-tui ./lib/harmus.js \
+                       ./lib/bun ./VERSION ./harmus-manifest.json; do
+            tar -tzf "$ARCHIVE" | grep -qx "$entry" || { echo "missing $entry"; exit 1; }
+          done
+          (cd dist && sha256sum -c SHA256SUMS)
+
+      - name: Install with the official installer, then upgrade in place
+        run: |
+          export HARMUS_HOME="$PWD/.ci-install"
+          export HARMUS_RELEASE_BASE="file://$PWD/dist"
+          sh install.sh --version "$(tr -d '[:space:]' < VERSION)"
+          "$HARMUS_HOME/bin/harmus" --version
+          sh install.sh --version "$(tr -d '[:space:]' < VERSION)"
+          "$HARMUS_HOME/bin/harmus" --version
+
+      - name: Self-managed updater
+        run: bash scripts/tests/update-self-managed.sh dist/stage-linux-x64/bin/harmus-core
+
+      - name: JavaScript package installs
+        run: bash scripts/tests/install-js.sh dist/npm

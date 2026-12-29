@@ -1,0 +1,4 @@
+# The image is built from the published release archive, so the build context
+# only needs this Dockerfile. Everything else is excluded to keep it small.
+*
+!Dockerfile

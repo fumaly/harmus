@@ -326,6 +326,36 @@ impl Default for ObservabilitySettings {
     }
 }
 
+/// Update policy: startup checks, channel, and notification behaviour.
+#[derive(Debug, Clone)]
+pub struct UpdateSettings {
+    /// Whether Harmus may look for releases at all.
+    pub enabled: bool,
+    /// `stable` (default) or `preview`.
+    pub channel: String,
+    /// Show a one-line notice when a newer release exists.
+    pub notify: bool,
+    /// Re-check at most this often; `0` always re-checks.
+    pub check_interval_hours: u64,
+    /// Check once at TUI startup, in the background.
+    pub startup_check: bool,
+    /// Per-request timeout for release metadata.
+    pub timeout_secs: u64,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        UpdateSettings {
+            enabled: true,
+            channel: "stable".to_string(),
+            notify: true,
+            check_interval_hours: 24,
+            startup_check: true,
+            timeout_secs: 6,
+        }
+    }
+}
+
 /// Merged runtime configuration.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -360,6 +390,8 @@ pub struct Config {
     pub repair: crate::repair::RepairSettings,
     /// Structured execution traces.
     pub observability: ObservabilitySettings,
+    /// Update policy.
+    pub updates: UpdateSettings,
     /// Per-task model routing (planning, implementation, review,
     /// summarization). Empty means one model for everything.
     pub routing: RoutingSettings,
@@ -421,6 +453,7 @@ impl Default for Config {
             verify: VerifySettings::default(),
             repair: crate::repair::RepairSettings::default(),
             observability: ObservabilitySettings::default(),
+            updates: UpdateSettings::default(),
             routing: RoutingSettings::default(),
             subagents: SubagentSettings::default(),
             skills: SkillsSettings::default(),
@@ -516,6 +549,19 @@ impl Config {
         }
         if env_flag("HARMUS_ALLOW_DESTRUCTIVE") {
             cfg.allow_destructive = true;
+        }
+        if let Some(channel) = crate::util::env_prefixed("UPDATE_CHANNEL") {
+            if crate::update::release::Channel::parse(&channel).is_some() {
+                cfg.updates.channel = channel.trim().to_ascii_lowercase();
+            }
+        }
+        if let Ok(flag) = std::env::var("HARMUS_UPDATE") {
+            if matches!(
+                flag.trim().to_ascii_lowercase().as_str(),
+                "0" | "off" | "false" | "no"
+            ) {
+                cfg.updates.enabled = false;
+            }
         }
         cfg
     }
@@ -1140,6 +1186,28 @@ fn apply_settings(cfg: &mut Config, v: &Value) {
         }
         if let Some(n) = observability.get("maxBytes").and_then(Value::as_u64) {
             cfg.observability.max_bytes = n.clamp(64 * 1024, 256 * 1024 * 1024);
+        }
+    }
+    if let Some(updates) = obj.get("updates").and_then(Value::as_object) {
+        if let Some(b) = updates.get("enabled").and_then(Value::as_bool) {
+            cfg.updates.enabled = b;
+        }
+        if let Some(b) = updates.get("notify").and_then(Value::as_bool) {
+            cfg.updates.notify = b;
+        }
+        if let Some(b) = updates.get("startupCheck").and_then(Value::as_bool) {
+            cfg.updates.startup_check = b;
+        }
+        if let Some(channel) = updates.get("channel").and_then(Value::as_str) {
+            if crate::update::release::Channel::parse(channel).is_some() {
+                cfg.updates.channel = channel.trim().to_ascii_lowercase();
+            }
+        }
+        if let Some(n) = updates.get("checkIntervalHours").and_then(Value::as_u64) {
+            cfg.updates.check_interval_hours = n.min(24 * 365);
+        }
+        if let Some(n) = updates.get("timeoutSecs").and_then(Value::as_u64) {
+            cfg.updates.timeout_secs = n.clamp(1, 120);
         }
     }
     if let Some(repair) = obj.get("repair").and_then(Value::as_object) {

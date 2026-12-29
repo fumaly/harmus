@@ -282,8 +282,7 @@ pub fn collect_input(root: &Path, staged: bool, paths: &[String]) -> Result<Revi
                 continue;
             };
             diff.push_str(&format!(
-                "diff --git a/{0} b/{0}\n--- /dev/null\n+++ b/{0}\n",
-                path
+                "diff --git a/{path} b/{path}\n--- /dev/null\n+++ b/{path}\n"
             ));
             for line in text.lines() {
                 diff.push('+');

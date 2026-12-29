@@ -7,7 +7,7 @@ Five minutes from zero to a running agent.
 **Linux / macOS**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Fumaly/harmus/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/fumaly/harmus/main/install.sh | sh
 ```
 
 **Windows (PowerShell)**
@@ -33,8 +33,8 @@ configuration in `~/.harmus/config.json` is never overwritten.
 Building from a local checkout:
 
 ```sh
-git clone https://github.com/Fumaly/harmus
-cd harmus && sh install.sh --src "$(pwd)"
+git clone https://github.com/fumaly/harmus
+cd harmus && sh install.sh --source "$(pwd)"
 ```
 
 ## 2. Pick a model

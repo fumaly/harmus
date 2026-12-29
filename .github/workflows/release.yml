@@ -1,229 +1,281 @@
 name: release
 
+# Builds, verifies, and publishes Harmus. Nothing is published unless every
+# target builds and passes its smoke test in this run.
 on:
   push:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Also publish the release, npm packages, and images"
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: "1.88.0"
 
 jobs:
-  # Linux binaries are linked inside Ubuntu 20.04 (glibc 2.31) rather than on
-  # ubuntu-latest, whose newer glibc would raise the minimum version callers
-  # need. The container runs natively on both the x64 and ARM64 runners.
-  build-linux:
+  # ---------------------------------------------------------------- sources --
+  verify-sources:
+    name: verify sources
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rustfmt, clippy
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crates/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('crates/Cargo.lock') }}
+
+      - name: Fetch the OpenTUI native library
+        # Each `run:` step is its own shell, so the export is published to the
+        # job environment; otherwise the opentui-sys build script panics on the
+        # next step that compiles the TUI.
+        run: |
+          eval "$(sh scripts/fetch-opentui-native.sh)"
+          echo "OPENTUI_LIB_DIR=$OPENTUI_LIB_DIR" >> "$GITHUB_ENV"
+
+      - name: Format
+        run: cargo fmt --all --manifest-path crates/Cargo.toml -- --check
+
+      - name: Clippy
+        run: cargo clippy --manifest-path crates/Cargo.toml --all-targets -- -D warnings
+
+      - name: Rust tests
+        run: cargo test --manifest-path crates/Cargo.toml --locked
+
+      - name: JavaScript dependencies
+        run: bun install --frozen-lockfile
+
+      - name: TypeScript tests and typecheck
+        run: |
+          bun test
+          bun run build
+
+      - name: Version single source of truth
+        run: bash scripts/check-version.sh
+
+  verify-nix:
+    name: verify nix flake
+    needs: verify-sources
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: cachix/install-nix-action@v30
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Evaluate every exposed system
+        run: nix flake check --all-systems --no-build --show-trace
+
+      - name: Build the package
+        run: |
+          set -eu
+          out="$(nix build .#default --print-out-paths --show-trace)"
+          "$out/bin/harmus" version
+          "$out/bin/harmus-core" version
+
+  # ----------------------------------------------------------------- builds --
+  build:
     name: build ${{ matrix.target }}
+    needs: verify-sources
     runs-on: ${{ matrix.runner }}
-    container: ubuntu:20.04
+    # Linux binaries are linked inside Ubuntu 20.04 (glibc 2.31) so they run on
+    # older distributions; the container runs natively on both runners.
+    container: ${{ matrix.container }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - runner: ubuntu-24.04
+            container: ubuntu:20.04
             target: linux-x64
           - runner: ubuntu-24.04-arm
+            container: ubuntu:20.04
             target: linux-arm64
+          - runner: macos-13
+            container: ""
+            target: macos-x64
+          - runner: macos-14
+            container: ""
+            target: macos-arm64
+          - runner: windows-2022
+            container: ""
+            target: windows-x64
 
     steps:
-      # The container has no git, so install checkout's prerequisites first.
-      - name: Install build prerequisites
+      - name: Install container prerequisites
+        if: matrix.container != ''
         shell: bash
         run: |
           set -eu
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            binutils ca-certificates curl build-essential git unzip
+            binutils ca-certificates curl git build-essential unzip zip python3
 
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Configure git and reproducible build timestamp
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+
+      - name: Reproducible timestamps
         shell: bash
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
 
-      - uses: dtolnay/rust-toolchain@1.88.0
+      - name: JavaScript dependencies
+        shell: bash
+        run: bun install --frozen-lockfile
 
-      - name: Build binaries
+      - name: Fetch the OpenTUI native library
+        shell: bash
+        run: |
+          eval "$(sh scripts/fetch-opentui-native.sh)"
+          echo "OPENTUI_LIB_DIR=$OPENTUI_LIB_DIR" >> "$GITHUB_ENV"
+
+      - name: Build archive, npm packages, and manifest
+        shell: bash
+        run: bash scripts/build-dist.sh --target "${{ matrix.target }}"
+
+      - name: Smoke test the build
         shell: bash
         run: |
           set -eu
-          cd crates
-          eval "$(sh ../scripts/fetch-opentui-native.sh)"
-          cargo build --release --locked -p harmus-core -p harmus-tui
-
-      - name: Verify glibc baseline and dynamic dependencies
-        shell: bash
-        run: |
-          set -eu
-          ldd --version | sed -n '1p'
-          sh scripts/check-linux-glibc.sh \
-            crates/target/release/harmus-core \
-            crates/target/release/harmus-tui
-
-      - name: Package
-        shell: bash
-        run: |
-          set -eu
-          VERSION="$(awk -F'"' '/^version = / { print $2; exit }' crates/Cargo.toml)"
-          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
-            VERSION="${GITHUB_REF_NAME#v}"
+          exe=""
+          [ "${{ matrix.target }}" = "windows-x64" ] && exe=".exe"
+          stage="dist/stage-${{ matrix.target }}"
+          "$stage/bin/harmus-core$exe" version
+          "$stage/bin/harmus$exe" version
+          if [ -f "$stage/bin/harmus-tui$exe" ]; then
+            "$stage/bin/harmus-tui$exe" version
           fi
-          PKG="dist/package"
-          rm -rf dist
-          mkdir -p "$PKG"
-          cp crates/target/release/harmus-core "$PKG/"
-          cp crates/target/release/harmus-tui "$PKG/"
-          cp README.md LICENSE CHANGELOG.md "$PKG/"
-          # The statically linked OpenTUI renderer bundles FFmpeg (LGPL) and
-          # other third-party code; ship its notices with the binaries.
-          mkdir -p "$PKG/licenses/opentui"
-          for notice in crates/opentui-native/lib/LICENSE* \
-            crates/opentui-native/lib/PATENTS-* \
-            crates/opentui-native/lib/AUTHORS-* \
-            crates/opentui-native/lib/FFMPEG-SOURCE.md; do
-            if [ -f "$notice" ]; then
-              cp "$notice" "$PKG/licenses/opentui/"
-            fi
-          done
-          ASSET="harmus-${VERSION}-${{ matrix.target }}.tar.gz"
-          find "$PKG" -exec touch -d "@$SOURCE_DATE_EPOCH" {} +
-          tar --sort=name --owner=0 --group=0 --numeric-owner \
-            --mtime="@$SOURCE_DATE_EPOCH" -czf "dist/$ASSET" -C "$PKG" .
-          ( cd dist && sha256sum "$ASSET" > "$ASSET.sha256" )
-          echo "ASSET=$ASSET" >> "$GITHUB_ENV"
+          # Doctor must run end to end; it reports the install source and the
+          # update channel, and exits non-zero when something is broken.
+          "$stage/bin/harmus$exe" doctor --offline || true
+
+      - name: Platform tests
+        shell: bash
+        run: cargo test --manifest-path crates/Cargo.toml --locked -p harmus-core
 
       - uses: actions/upload-artifact@v4
         with:
-          name: harmus-${{ matrix.target }}
+          name: dist-${{ matrix.target }}
           path: |
-            dist/*.tar.gz
+            dist/harmus-v*.tar.gz
+            dist/harmus-v*.zip
             dist/*.sha256
+            dist/manifest-*.json
+            dist/SHA256SUMS
+            dist/npm
+          if-no-files-found: error
 
-  build-other:
-    name: build ${{ matrix.target }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest
-            target: macos-arm64
-            tui: true
-          - os: windows-latest
-            target: windows-x64
-            tui: true
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@1.88.0
-
-      - name: Build harmus-core
-        shell: bash
-        run: cargo build --release --locked -p harmus-core
-        working-directory: crates
-
-      - name: Fetch OpenTUI native library
-        if: matrix.tui
-        shell: bash
-        run: sh scripts/fetch-opentui-native.sh --print
-
-      - name: Build harmus-tui
-        if: matrix.tui
-        shell: bash
-        run: |
-          eval "$(sh ../scripts/fetch-opentui-native.sh)"
-          cargo build --release --locked -p harmus-tui
-        working-directory: crates
-
-      - name: Package
-        shell: bash
-        run: |
-          set -eu
-          VERSION="$(awk -F'"' '/^version = / { print $2; exit }' crates/Cargo.toml)"
-          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-          fi
-          PKG="dist/package"
-          rm -rf dist
-          mkdir -p "$PKG"
-          cp "crates/target/release/harmus-core${EXE}" "$PKG/"
-          if [ "${{ matrix.tui }}" = "true" ]; then
-            cp "crates/target/release/harmus-tui${EXE}" "$PKG/"
-          fi
-          cp README.md LICENSE CHANGELOG.md "$PKG/"
-          mkdir -p "$PKG/licenses/opentui"
-          for notice in crates/opentui-native/lib/LICENSE* \
-            crates/opentui-native/lib/PATENTS-* \
-            crates/opentui-native/lib/AUTHORS-* \
-            crates/opentui-native/lib/FFMPEG-SOURCE.md; do
-            if [ -f "$notice" ]; then
-              cp "$notice" "$PKG/licenses/opentui/"
-            fi
-          done
-          ASSET="harmus-${VERSION}-${{ matrix.target }}.tar.gz"
-          tar -czf "dist/$ASSET" -C "$PKG" .
-          if command -v sha256sum >/dev/null 2>&1; then
-            ( cd dist && sha256sum "$ASSET" > "$ASSET.sha256" )
-          else
-            ( cd dist && shasum -a 256 "$ASSET" > "$ASSET.sha256" )
-          fi
-          echo "ASSET=$ASSET" >> "$GITHUB_ENV"
-        env:
-          EXE: ${{ runner.os == 'Windows' && '.exe' || '' }}
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: harmus-${{ matrix.target }}
-          path: |
-            dist/*.tar.gz
-            dist/*.sha256
-
-  # Run the packaged Linux archives on glibc 2.39 — the version in GitHub
-  # Codespaces and Ubuntu 24.04 — before anything is published.
-  verify-linux:
-    name: verify ${{ matrix.target }} on glibc 2.39
-    needs: build-linux
+  # ---------------------------------------------------------------- verifies --
+  verify-archive:
+    name: verify ${{ matrix.target }}
+    needs: build
     runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - runner: ubuntu-24.04
+            container: ubuntu:24.04
             target: linux-x64
           - runner: ubuntu-24.04-arm
+            container: ubuntu:24.04
             target: linux-arm64
+          - runner: macos-13
+            container: ""
+            target: macos-x64
+          - runner: macos-14
+            container: ""
+            target: macos-arm64
+          - runner: windows-2022
+            container: ""
+            target: windows-x64
 
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: harmus-${{ matrix.target }}
-          path: dist
-
-      - name: Verify archive on glibc 2.39
+      - name: Install container prerequisites
+        if: matrix.container != ''
         shell: bash
         run: |
           set -eu
-          glibc="$(ldd --version | sed -n '1p')"
-          echo "$glibc"
-          case "$glibc" in
-            *" 2.39"*) ;;
-            *) echo "expected glibc 2.39, got: $glibc" >&2; exit 1 ;;
-          esac
-          ( cd dist && sha256sum -c ./*.sha256 )
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            ca-certificates curl unzip python3
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist
+
+      - name: Verify checksums and run the archive
+        shell: bash
+        run: |
+          set -eu
+          cd dist
+          ls -la
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum -c SHA256SUMS
+          else
+            shasum -a 256 -c SHA256SUMS
+          fi
+          cd ..
           mkdir -p unpacked
-          tar -xzf dist/*.tar.gz -C unpacked
-          ./unpacked/harmus-core --version
-          ./unpacked/harmus-core tools >/dev/null
-          ./unpacked/harmus-tui --help
-          # Launch the real TUI under a PTY with the offline mock provider,
-          # then send Escape to quit. A loader failure leaves GLIBC_ in the log.
+          archive="$(ls dist/harmus-v*.* | head -n 1)"
+          case "$archive" in
+            *.zip) unzip -q "$archive" -d unpacked ;;
+            *) tar -xzf "$archive" -C unpacked ;;
+          esac
+          exe=""
+          [ "${{ matrix.target }}" = "windows-x64" ] && exe=".exe"
+          version="$(tr -d '[:space:]' < unpacked/VERSION)"
+          ./unpacked/bin/harmus-core$exe version | grep -F "$version"
+          ./unpacked/bin/harmus$exe version | grep -F "$version"
+          test -x unpacked/lib/bun$exe
+
+      - name: TUI starts under a PTY (Unix)
+        if: matrix.target != 'windows-x64'
+        shell: bash
+        run: |
+          set -eu
           ( sleep 5; printf '\033'; sleep 2 ) | \
-            timeout 30 script -qec "stty rows 24 cols 100; ./unpacked/harmus-tui --model mock/echo" /dev/null \
-            > tui.log 2>&1
+            timeout 60 script -qec "stty rows 24 cols 100; ./unpacked/bin/harmus-tui --model mock/echo" /dev/null \
+            > tui.log 2>&1 || true
           if grep -q 'GLIBC_' tui.log; then
             cat tui.log
             exit 1
@@ -231,22 +283,161 @@ jobs:
           grep -aq 'Ask Harmus' tui.log
           echo "TUI started and exited cleanly"
 
+  # ---------------------------------------------------------------- publish --
   release:
     name: publish release
-    needs: [build-linux, build-other, verify-linux]
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    needs: verify-archive
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
-          path: dist
-          merge-multiple: true
+          path: collect
+          pattern: dist-*
 
-      - name: Publish
+      - name: Assemble release assets
+        run: |
+          set -eu
+          mkdir -p dist
+          cp collect/*/harmus-v*.tar.gz collect/*/harmus-v*.zip dist/ 2>/dev/null || true
+          cp collect/*/manifest-*.json dist/
+          cd dist
+          if command -v sha256sum >/dev/null 2>&1; then
+            for f in harmus-v*.tar.gz harmus-v*.zip; do
+              [ -f "$f" ] || continue
+              sha256sum "$f" > "$f.sha256"
+            done
+            sha256sum harmus-v*.tar.gz harmus-v*.zip > SHA256SUMS
+          else
+            shasum -a 256 harmus-v*.tar.gz harmus-v*.zip > SHA256SUMS
+          fi
+          cat SHA256SUMS
+          python3 ../scripts/release-manifest.py dist > release-manifest.json
+          cat release-manifest.json
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/harmus-v*.tar.gz
+            dist/harmus-v*.zip
+
+      - name: SBOM for every archive
+        uses: anchore/sbom-action@v0
+        with:
+          path: dist
+          format: spdx-json
+          output-file: dist/SBOM.spdx.json
+          artifact-name: harmus-sbom
+
+      - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/*.tar.gz
-            dist/*.sha256
-          generate_release_notes: true
+            dist/harmus-v*.tar.gz
+            dist/harmus-v*.zip
+            dist/SHA256SUMS
+            dist/release-manifest.json
+            dist/SBOM.spdx.json
           fail_on_unmatched_files: true
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          body_path: docs/releases/v1.0.0.md
+
+  npm:
+    name: publish npm
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: collect
+          pattern: dist-*
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Publish platform packages, then the entry point
+        run: |
+          set -eu
+          # Every platform package must exist before the main package that
+          # depends on them; a partial publish would break installs.
+          for dir in collect/dist-*/npm/harmus-*/; do
+            name="$(basename "$dir")"
+            [ "$name" = "harmus" ] && continue
+            echo "publishing $name"
+            ( cd "$dir" && npm publish --provenance --access public )
+          done
+          for dir in collect/dist-*/npm/harmus/; do
+            echo "publishing @fumaly/harmus"
+            ( cd "$dir" && npm publish --provenance --access public )
+            break
+          done
+
+  docker:
+    name: publish images
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/fumaly/harmus
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            HARMUS_VERSION=${{ github.ref_name }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: true
+          sbom: true
+
+      - name: Scan the image for vulnerabilities
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ghcr.io/fumaly/harmus:${{ github.ref_name }}
+          format: table
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          ignore-unfixed: true

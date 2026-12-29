@@ -16,7 +16,7 @@ The TypeScript layer talks to the Rust core over JSON-RPC on stdio. The core cal
 
 ```sh
 bun install
-sh scripts/fetch-opentui-native.sh
+eval "$(sh scripts/fetch-opentui-native.sh)"   # exports OPENTUI_LIB_DIR
 cd crates && cargo build
 ```
 
@@ -24,7 +24,7 @@ cd crates && cargo build
 
 | Task | Command |
 | --- | --- |
-| Build Rust | `cd crates && cargo build` |
+| Build Rust | `eval "$(sh scripts/fetch-opentui-native.sh)" && cd crates && cargo build` |
 | Test Rust | `cd crates && cargo test` |
 | Format Rust | `cd crates && cargo fmt --all` |
 | Lint Rust | `cd crates && cargo clippy --all-targets -- -D warnings` |
@@ -54,6 +54,13 @@ Use `--model mock/echo` for offline testing. Never require a real API key or net
   and let the TUI read session state concurrently
 - Keep the TUI event loop non-blocking. Workers send `UiMsg` over the channel;
   the UI thread drains it, coalesces deltas, and redraws only dirty state
+
+**Scripts**
+
+- Invoke `scripts/*.sh` that declare a bash shebang with `bash`, not `sh`:
+  CI's `/bin/sh` is dash and rejects `set -o pipefail`
+- `opentui-sys` panics unless `OPENTUI_LIB_DIR` is exported; in CI publish it
+  with `echo "OPENTUI_LIB_DIR=$OPENTUI_LIB_DIR" >> "$GITHUB_ENV"`
 
 **TypeScript**
 
