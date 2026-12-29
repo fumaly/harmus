@@ -120,6 +120,22 @@ pub fn absolute(path: &Path) -> PathBuf {
     }
 }
 
+/// Drop a Windows verbatim prefix before handing a path to tools that do not
+/// understand `\\?\` paths, such as the ignore walker.
+pub fn plain_path(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let text = path.to_string_lossy();
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest);
+        }
+    }
+    path.to_path_buf()
+}
+
 /// Case-normalized path key for dedup across case-insensitive filesystems.
 pub fn path_key(path: &Path) -> String {
     absolute(path).to_string_lossy().to_lowercase()

@@ -63,11 +63,12 @@ impl Tool for GlobTool {
         // directory component when the pattern ends in a plain name.
         if matched.is_empty() {
             // Also allow matching directories themselves.
-            for entry in crate::ignore::walker(&root).flatten() {
+            let walk_root = crate::util::plain_path(&root);
+            for entry in crate::ignore::walker(&walk_root).flatten() {
                 if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
                     let rel = entry
                         .path()
-                        .strip_prefix(&root)
+                        .strip_prefix(&walk_root)
                         .map(|r| r.to_string_lossy().to_string())
                         .unwrap_or_default();
                     if !rel.is_empty() && matcher.is_match(&rel) {
