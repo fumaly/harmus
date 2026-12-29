@@ -10,6 +10,7 @@
   rustPlatform,
   fetchzip,
   bun,
+  git,
   makeWrapper,
   installShellFiles,
   ...
@@ -30,10 +31,10 @@ let
         .${stdenv.hostPlatform.system} or (throw "harmus: OpenTUI has no build for ${stdenv.hostPlatform.system}");
 
       hashes = {
-        linux-x64 = "sha256-zOvYl5/XyOscJPEG65UmXy37qznmDbzUJ28TbYLIHoM=";
-        linux-arm64 = "sha256-ZiJGe6isgxD/uOVF+DYDsJ/kNYJ0d7SD78XsXyYjyCw=";
-        darwin-x64 = "sha256-8pxaPcTuethuQhwS3JPjIlKDmA9zx17gKGrA2KG7C5g=";
-        darwin-arm64 = "sha256-50vB+EHP7KlbfKQlMK/u4hYLgRpZeYjFecCCsa3+0k0=";
+        linux-x64 = "sha256-S1mBfDW5nu/6cCGF1jrkz13z/CA+7r3UKf/s2cvCtjQ=";
+        linux-arm64 = "sha256-f5sfim5T7eJnHBmXfIJrULb+lzry9JtmnQ2kl8xGogQ=";
+        darwin-x64 = "sha256-FZbiMcaIir5FljxcQvWeltsJX2VE6188zx9il7Q/c2I=";
+        darwin-arm64 = "sha256-bRBgrpyrPI0Uyrw7SblalIWn3Un2J1l4HM3zZz5/mb0=";
       };
     in
     fetchzip {
@@ -53,6 +54,9 @@ rustPlatform.buildRustPackage {
 
   src = lib.cleanSource ./..;
   cargoRoot = "crates";
+  # 26.05's cargo hooks only change into cargoRoot for the lock file; the build
+  # and test phases still run from the source root unless this is set.
+  buildAndTestSubdir = "crates";
   cargoLock.lockFile = ../crates/Cargo.lock;
   cargoBuildFlags = [
     "-p"
@@ -65,6 +69,7 @@ rustPlatform.buildRustPackage {
 
   nativeBuildInputs = [
     bun
+    git
     makeWrapper
     installShellFiles
   ];

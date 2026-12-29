@@ -91,7 +91,7 @@ jobs:
             experimental-features = nix-command flakes
 
       - name: Evaluate every exposed system
-        run: nix flake check --all-systems --no-build --show-trace
+        run: nix flake check --all-systems --no-build --no-update-lock-file --show-trace
 
       - name: Build the package
         run: |
@@ -118,10 +118,10 @@ jobs:
           - runner: ubuntu-24.04-arm
             container: ubuntu:20.04
             target: linux-arm64
-          - runner: macos-13
+          - runner: macos-15-intel
             container: ""
             target: macos-x64
-          - runner: macos-14
+          - runner: macos-15
             container: ""
             target: macos-arm64
           - runner: windows-2022
@@ -218,10 +218,10 @@ jobs:
           - runner: ubuntu-24.04-arm
             container: ubuntu:24.04
             target: linux-arm64
-          - runner: macos-13
+          - runner: macos-15-intel
             container: ""
             target: macos-x64
-          - runner: macos-14
+          - runner: macos-15
             container: ""
             target: macos-arm64
           - runner: windows-2022
@@ -251,18 +251,35 @@ jobs:
           ls -la
           if command -v sha256sum >/dev/null 2>&1; then
             sha256sum -c SHA256SUMS
-          else
+          elif command -v shasum >/dev/null 2>&1; then
             shasum -a 256 -c SHA256SUMS
+          else
+            python3 - <<'PY'
+          import hashlib
+          import pathlib
+
+          for line in pathlib.Path("SHA256SUMS").read_text().splitlines():
+              expected, name = line.split(None, 1)
+              actual = hashlib.sha256(pathlib.Path(name.strip()).read_bytes()).hexdigest()
+              if actual != expected:
+                  raise SystemExit(f"checksum mismatch for {name.strip()}")
+              print(f"{name.strip()}: OK")
+          PY
           fi
           cd ..
           mkdir -p unpacked
           archive="$(ls dist/harmus-v*.* | head -n 1)"
           case "$archive" in
-            *.zip) unzip -q "$archive" -d unpacked ;;
+            *.zip) python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$archive" unpacked ;;
             *) tar -xzf "$archive" -C unpacked ;;
           esac
           exe=""
           [ "${{ matrix.target }}" = "windows-x64" ] && exe=".exe"
+          chmod +x "unpacked/bin/harmus-core$exe" "unpacked/bin/harmus$exe" 2>/dev/null || true
+          if [ -f "unpacked/bin/harmus-tui$exe" ]; then
+            chmod +x "unpacked/bin/harmus-tui$exe" 2>/dev/null || true
+          fi
+          chmod +x "unpacked/lib/bun$exe" 2>/dev/null || true
           version="$(tr -d '[:space:]' < unpacked/VERSION)"
           ./unpacked/bin/harmus-core$exe version | grep -F "$version"
           ./unpacked/bin/harmus$exe version | grep -F "$version"
@@ -273,9 +290,25 @@ jobs:
         shell: bash
         run: |
           set -eu
-          ( sleep 5; printf '\033'; sleep 2 ) | \
-            timeout 60 script -qec "stty rows 24 cols 100; ./unpacked/bin/harmus-tui --model mock/echo" /dev/null \
-            > tui.log 2>&1 || true
+          export TERM=xterm-256color
+          # macOS ships BSD script (no -c/-e) and no coreutils timeout, so use
+          # the argument form and enforce the limit from the shell.
+          run_tui() {
+            if [ "$(uname -s)" = "Darwin" ]; then
+              exec script -q /dev/null sh -c \
+                'stty rows 24 cols 100; exec ./unpacked/bin/harmus-tui --model mock/echo'
+            else
+              exec script -qec \
+                'stty rows 24 cols 100; exec ./unpacked/bin/harmus-tui --model mock/echo' \
+                /dev/null
+            fi
+          }
+          ( sleep 5; printf '\033'; sleep 2 ) | run_tui > tui.log 2>&1 &
+          pid=$!
+          ( sleep 60; kill "$pid" 2>/dev/null ) &
+          killer=$!
+          wait "$pid" || true
+          kill "$killer" 2>/dev/null || true
           if grep -q 'GLIBC_' tui.log; then
             cat tui.log
             exit 1

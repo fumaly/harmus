@@ -17,8 +17,8 @@ user run byte-identical binaries.
 | --- | --- | --- |
 | `linux-x64` | `ubuntu-24.04`, inside an `ubuntu:20.04` container (glibc 2.31) | `harmus-v1.0.0-linux-x64.tar.gz` |
 | `linux-arm64` | `ubuntu-24.04-arm`, same container | `harmus-v1.0.0-linux-arm64.tar.gz` |
-| `macos-x64` | `macos-13` | `harmus-v1.0.0-macos-x64.tar.gz` |
-| `macos-arm64` | `macos-14` | `harmus-v1.0.0-macos-arm64.tar.gz` |
+| `macos-x64` | `macos-15-intel` | `harmus-v1.0.0-macos-x64.tar.gz` |
+| `macos-arm64` | `macos-15` | `harmus-v1.0.0-macos-arm64.tar.gz` |
 | `windows-x64` | `windows-2022` | `harmus-v1.0.0-windows-x64.zip` |
 
 Only targets that build *and* pass their own smoke test in the release run are
@@ -75,8 +75,8 @@ sha256sum -c SHA256SUMS --ignore-missing
 
 ## Build reproducibility
 
-- `SOURCE_DATE_EPOCH` is set from the commit time; archive members are touched
-  to it and tar runs with `--sort=name --owner=0 --group=0 --numeric-owner`.
+- `SOURCE_DATE_EPOCH` is set from the commit time; the tar and zip writers add
+  entries in sorted order with fixed ownership and timestamps.
 - The JavaScript bundle is built once per platform with `bun build --target=bun`
   and is not minified differently per channel; `lib/bun` is the upstream runtime
   pinned in `scripts/bun-runtime.json`, verified by SHA-256 at build time.

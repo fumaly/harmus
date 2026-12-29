@@ -180,17 +180,78 @@ fi
 
 if [ "$ARCHIVE" = 1 ]; then
         echo "==> archive"
-        ASSET="harmus-v$VERSION-$TARGET.tar.gz"
-        rm -f "$OUT/$ASSET"
+        SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1704067200}"
         if [ "$TARGET" = "windows-x64" ]; then
                 ASSET="harmus-v$VERSION-$TARGET.zip"
-                (cd "$STAGE" && zip -qr "$OUT/$ASSET" .)
+                rm -f "$OUT/$ASSET"
+                python3 - "$STAGE" "$OUT/$ASSET" "$SOURCE_DATE_EPOCH" <<'PY'
+import os
+import sys
+import time
+import zipfile
+
+stage, archive, epoch = sys.argv[1], sys.argv[2], int(sys.argv[3])
+date_time = time.gmtime(epoch)[:6]
+
+with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    entries = []
+    for root, dirs, files in os.walk(stage):
+        for name in dirs + files:
+            path = os.path.join(root, name)
+            entries.append((os.path.relpath(path, stage).replace(os.sep, "/"), path))
+    for arcname, path in sorted(entries):
+        is_dir = os.path.isdir(path)
+        info = zipfile.ZipInfo(arcname + ("/" if is_dir else ""), date_time=date_time)
+        info.create_system = 3
+        info.external_attr = (os.stat(path).st_mode & 0xFFFF) << 16
+        if is_dir:
+            info.external_attr |= 0x10
+            zf.writestr(info, b"")
+        else:
+            info.compress_type = zipfile.ZIP_DEFLATED
+            with open(path, "rb") as src:
+                zf.writestr(info, src.read())
+PY
         else
-                SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1704067200}"
-                tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 \
-                        --numeric-owner -czf "$OUT/$ASSET" -C "$STAGE" .
+                ASSET="harmus-v$VERSION-$TARGET.tar.gz"
+                rm -f "$OUT/$ASSET"
+                python3 - "$STAGE" "$OUT/$ASSET" "$SOURCE_DATE_EPOCH" <<'PY'
+import gzip
+import os
+import sys
+import tarfile
+
+stage, archive, epoch = sys.argv[1], sys.argv[2], int(sys.argv[3])
+
+with open(archive, "wb") as raw:
+    with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=epoch, compresslevel=9) as gz:
+        with tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as tf:
+            entries = []
+            for root, dirs, files in os.walk(stage):
+                for name in dirs + files:
+                    path = os.path.join(root, name)
+                    entries.append((os.path.relpath(path, stage), path))
+            for arcname, path in sorted(entries):
+                info = tf.gettarinfo(path, arcname)
+                info.uid = info.gid = 0
+                info.uname = info.gname = "root"
+                info.mtime = epoch
+                if info.isfile():
+                    with open(path, "rb") as src:
+                        tf.addfile(info, src)
+                else:
+                    tf.addfile(info)
+PY
         fi
-        (cd "$OUT" && shasum -a 256 "$ASSET" 2>/dev/null || sha256sum "$ASSET") | cut -d' ' -f1 > "$OUT/$ASSET.sha256"
+        python3 - "$OUT/$ASSET" "$OUT/$ASSET.sha256" <<'PY'
+import hashlib
+import pathlib
+import sys
+
+archive, checksum = sys.argv[1], sys.argv[2]
+digest = hashlib.sha256(pathlib.Path(archive).read_bytes()).hexdigest()
+pathlib.Path(checksum).write_text(digest + "\n")
+PY
         (cd "$OUT" && for f in *.tar.gz *.zip; do
                 [ -f "$f" ] || continue
                 printf '%s  %s\n' "$(cat "$f.sha256")" "$f"
