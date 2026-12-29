@@ -9,21 +9,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - `.github/workflows/ci.yml`: format, lint, both test suites, version
-  consistency, formula syntax, an archive build, an installer upgrade, the
-  self-managed updater suite, and the JavaScript package installs run on every
-  change to `main`
+  consistency, an archive build, an installer upgrade, the self-managed updater
+  suite, and the JavaScript package installs run on every change to `main`
 - The updater suite covers Homebrew and Nix installations: both must report how
   their owner updates Harmus and must leave the tree byte-identical
 
+### Removed
+
+- The Homebrew formula, its generation script, and its documentation from this
+  repository. Formulae for fumaly software, including Harmus, are maintained in
+  the separate [`fumaly/homebrew-tap`](https://github.com/fumaly/homebrew-tap)
+  repository, which reads `SHA256SUMS` from the published release. Harmus keeps
+  detecting a Homebrew prefix and never writes into it.
+
 ### Fixed
 
+- CI and the release build export `OPENTUI_LIB_DIR` through `$GITHUB_ENV`, so
+  `cli`/`clippy` no longer fail with `OPENTUI_LIB_DIR is not set` when a later
+  step compiles the TUI; the release `build` job fetches the library it needs
+- `scripts/build-dist.sh` fetches the OpenTUI native library when
+  `OPENTUI_LIB_DIR` is unset, instead of failing inside `opentui-sys`
 - `scripts/build-dist.sh` honours `CARGO_TARGET_DIR`, so a build that pins its
   own output directory (a release container, a Nix build) no longer packages
   host binaries into the archive
 - `Dockerfile` takes `HARMUS_RELEASE_BASE`, the name the installer and the
   documentation already used
-- `scripts/gen-formula.sh --template` writes placeholder checksums only; a hash
-  from a local build is not a release artifact
 
 ## [1.0.0] - 2026-12-29
 
@@ -47,9 +57,8 @@ update system that respects whoever installed Harmus.
   and Yarn, including global installs behind a symlinked bin
 - Docker image (`ghcr.io/fumaly/harmus`) built from the same verified archive,
   non-root, multi-architecture, with `docker-compose.yaml`
-- Homebrew tap deliverables in `homebrew-tap/` (`Formula/harmus.rb` +
-  `README.md`) and `scripts/gen-formula.sh`, which regenerates the formula from
-  real release checksums
+- Homebrew support through the separate
+  [`fumaly/homebrew-tap`](https://github.com/fumaly/homebrew-tap) repository
 - Nix flake (`flake.nix`, `nix/package.nix`) with `packages.default`,
   `packages.harmus`, `apps.default`, `apps.harmus`, and `devShells.default`.
   Bun is a declared runtime dependency of the wrapper; OpenTUI native libraries
@@ -71,20 +80,20 @@ update system that respects whoever installed Harmus.
   read-only marker for source installs
 - Release automation: per-platform build matrix with on-platform smoke tests,
   `SHA256SUMS`, a release manifest, SBOM, build provenance attestations, npm
-  publishing with provenance, multi-arch GHCR images with a vulnerability scan,
-  and Homebrew formula generation
+  publishing with provenance, and multi-arch GHCR images with a vulnerability
+  scan
 - Distribution tests: `scripts/tests/update-self-managed.sh` (check, download,
   checksum, staged version, swap, rollback, checksum mismatch) and
   `scripts/tests/install-js.sh` (npm, Bun, pnpm, Yarn global installs)
 - Documentation: `docs/installation.md`, `docs/updates.md`,
-  `docs/distribution.md`, `docs/docker.md`, `docs/homebrew.md`, `docs/nix.md`,
+  `docs/distribution.md`, `docs/docker.md`, `docs/nix.md`,
   `docs/releases/v1.0.0.md`, and `docs/releases/v1.0.0-audit.md`
 
 ### Changed
 
 - `harmus --version`, `harmus version`, `harmus-core version`, the TUI header,
-  the Docker labels, npm metadata, and the Homebrew formula all report `1.0.0`
-  from `VERSION`; `scripts/check-version.sh` fails the build when they drift
+  the Docker labels, and npm metadata all report `1.0.0` from `VERSION`;
+  `scripts/check-version.sh` fails the build when they drift
 - `install.sh` no longer installs Bun or builds Rust for a normal install
 - The release archives carry the CLI, the SDK, the Bun runtime, completions, and
   license notices instead of only the Rust binaries

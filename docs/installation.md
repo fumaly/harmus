@@ -70,6 +70,10 @@ command). Configuration in `~/.harmus` is left in place.
 
 ## Homebrew
 
+Homebrew formulae are maintained in a separate tap,
+[`fumaly/homebrew-tap`](https://github.com/fumaly/homebrew-tap), which covers
+every fumaly project. They are not part of this repository's release pipeline.
+
 ```sh
 brew tap fumaly/tap
 brew install harmus
@@ -77,8 +81,13 @@ brew install harmus
 brew install fumaly/tap/harmus
 ```
 
-See [homebrew.md](homebrew.md). The formula installs the release archive, so
-there is no build step and no Bun formula dependency.
+The formula installs the same release archive as every other channel, so there
+is no build step and no Bun dependency. `harmus update` recognises a Homebrew
+prefix, refuses to touch it, and prints `brew upgrade harmus`.
+
+If `brew install` reports that the formula cannot be found, the tap has not
+published a formula for the current release yet. Use npm, the installer, or
+Docker in the meantime; `harmus update --check` still works.
 
 ## Docker
 

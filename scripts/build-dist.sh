@@ -71,6 +71,13 @@ STAGE="$OUT/stage-$TARGET"
 rm -rf "$STAGE"
 mkdir -p "$OUT" "$STAGE/bin" "$STAGE/lib/sdk" "$STAGE/share/completions" "$STAGE/share/licenses"
 
+if [ "$TARGET" != "windows-x64" ] && [ -z "${OPENTUI_LIB_DIR:-}" ]; then
+        # opentui-sys panics without this, and a build that forgets to export it
+        # is the most common way to break a release build.
+        eval "$(sh scripts/fetch-opentui-native.sh)"
+        export OPENTUI_LIB_DIR
+fi
+
 echo "==> building Rust binaries (release)"
 cargo build --release --manifest-path crates/Cargo.toml \
         -p harmus-core -p harmus-launcher

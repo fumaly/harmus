@@ -51,7 +51,12 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('crates/Cargo.lock') }}
 
       - name: Fetch the OpenTUI native library
-        run: eval "$(sh scripts/fetch-opentui-native.sh)"
+        # Each `run:` step is its own shell, so the export is published to the
+        # job environment; otherwise the opentui-sys build script panics on the
+        # next step that compiles the TUI.
+        run: |
+          eval "$(sh scripts/fetch-opentui-native.sh)"
+          echo "OPENTUI_LIB_DIR=$OPENTUI_LIB_DIR" >> "$GITHUB_ENV"
 
       - name: Format
         run: cargo fmt --all --manifest-path crates/Cargo.toml -- --check
@@ -154,6 +159,12 @@ jobs:
       - name: JavaScript dependencies
         shell: bash
         run: bun install --frozen-lockfile
+
+      - name: Fetch the OpenTUI native library
+        shell: bash
+        run: |
+          eval "$(sh scripts/fetch-opentui-native.sh)"
+          echo "OPENTUI_LIB_DIR=$OPENTUI_LIB_DIR" >> "$GITHUB_ENV"
 
       - name: Build archive, npm packages, and manifest
         shell: bash
@@ -430,29 +441,3 @@ jobs:
           severity: CRITICAL,HIGH
           exit-code: "1"
           ignore-unfixed: true
-
-  homebrew:
-    name: homebrew formula
-    needs: release
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          path: collect
-          pattern: dist-*
-
-      - name: Generate the formula from the published checksums
-        run: |
-          set -eu
-          mkdir -p dist
-          cp collect/*/SHA256SUMS dist/SHA256SUMS
-          sort -u -k2 dist/SHA256SUMS -o dist/SHA256SUMS
-          sh scripts/gen-formula.sh dist/SHA256SUMS
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: homebrew-tap
-          path: homebrew-tap/
-          if-no-files-found: error

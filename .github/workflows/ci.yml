@@ -51,7 +51,12 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('crates/Cargo.lock') }}
 
       - name: Fetch the OpenTUI native library
-        run: eval "$(sh scripts/fetch-opentui-native.sh)"
+        # Each `run:` step is its own shell, so the export is published to the
+        # job environment; otherwise the opentui-sys build script panics on the
+        # next step that compiles the TUI.
+        run: |
+          eval "$(sh scripts/fetch-opentui-native.sh)"
+          echo "OPENTUI_LIB_DIR=$OPENTUI_LIB_DIR" >> "$GITHUB_ENV"
 
       - name: Format
         run: cargo fmt --all --manifest-path crates/Cargo.toml -- --check
@@ -73,12 +78,6 @@ jobs:
       - name: Version single source of truth
         run: sh scripts/check-version.sh
 
-      - name: Formula syntax
-        run: |
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ruby
-          ruby -c homebrew-tap/Formula/harmus.rb
-
   distribution:
     name: distribution scripts
     # The archive build compiles release binaries for every crate, so it runs on
@@ -98,7 +97,12 @@ jobs:
           bun-version: 1.5.0
 
       - name: Fetch the OpenTUI native library
-        run: eval "$(sh scripts/fetch-opentui-native.sh)"
+        # Each `run:` step is its own shell, so the export is published to the
+        # job environment; otherwise the opentui-sys build script panics on the
+        # next step that compiles the TUI.
+        run: |
+          eval "$(sh scripts/fetch-opentui-native.sh)"
+          echo "OPENTUI_LIB_DIR=$OPENTUI_LIB_DIR" >> "$GITHUB_ENV"
 
       - name: JavaScript dependencies
         run: bun install --frozen-lockfile

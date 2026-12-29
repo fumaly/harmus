@@ -6,9 +6,10 @@ How a Harmus release is built, what it contains, and how each channel gets it.
 
 Everything comes from the release archives built by
 `.github/workflows/release.yml` and `scripts/build-dist.sh`. npm packages, the
-Homebrew formula, the Docker image, the Nix package, and the official installers
-all install that same archive. Nothing is recompiled per channel, so a Homebrew
-user and an npm user run byte-identical binaries.
+Homebrew formula in [`fumaly/homebrew-tap`](https://github.com/fumaly/homebrew-tap),
+the Docker image, the Nix package, and the official installers all install that
+same archive. Nothing is recompiled per channel, so a Homebrew user and an npm
+user run byte-identical binaries.
 
 ## Targets
 
@@ -123,8 +124,10 @@ docker build --build-arg HARMUS_RELEASE_BASE=http://host.docker.internal:8765 .
 8. `docker` builds and pushes `ghcr.io/fumaly/harmus` for `linux/amd64` and
    `linux/arm64` with tags `1.0.0`, `1.0`, `1`, `latest`, then scans the image
    and fails on fixable CRITICAL/HIGH findings.
-9. `homebrew` regenerates `Formula/harmus.rb` from the published `SHA256SUMS` and
-   uploads it as an artifact for the tap repository.
+Homebrew is not a job in this pipeline. The tap repository
+[`fumaly/homebrew-tap`](https://github.com/fumaly/homebrew-tap) owns its own
+formulae and generation workflow; it reads `SHA256SUMS` from the published
+release, so a Harmus release never has to write to a second repository.
 
 CI permissions are least-privilege: `contents: read` at the top level, write
 access only in the jobs that need it (`contents: write` for the release,
@@ -136,6 +139,6 @@ access only in the jobs that need it (`contents: write` for the release,
   it to Rust, `packages/harmus/src/version.ts` (generated at build time) to
   TypeScript, and `scripts/build-npm.sh` writes it into every package.json.
 - `harmus --version`, `harmus version`, `harmus-core version`, `harmus-tui
-  version`, the TUI header, the Docker OCI labels, and the Homebrew formula all
-  report the same string.
+  version`, the TUI header, and the Docker OCI labels all report the same
+  string; the tap's formula reads its version from the release tag.
 - `harmus-manifest.json` inside each archive records what produced it.

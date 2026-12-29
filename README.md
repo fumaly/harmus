@@ -38,7 +38,7 @@ The same release, verified the same way, through every channel.
 | Bun | `bun add -g @fumaly/harmus` |
 | pnpm | `pnpm add -g @fumaly/harmus` |
 | Yarn Classic | `yarn global add @fumaly/harmus` |
-| Homebrew | `brew tap fumaly/tap && brew install harmus` |
+| Homebrew | `brew tap fumaly/tap && brew install harmus` ([separate tap](https://github.com/fumaly/homebrew-tap)) |
 | Docker | `docker run --rm -it -v "$PWD:/workspace" ghcr.io/fumaly/harmus:latest` |
 | Nix | `nix run github:fumaly/harmus` |
 | Installer (Linux, macOS) | `curl -fsSL https://raw.githubusercontent.com/fumaly/harmus/main/install.sh \| sh` |
@@ -61,7 +61,7 @@ harmus doctor           # environment, install source, update channel
 
 Full details: [installation](docs/installation.md) ·
 [updates](docs/updates.md) · [distribution](docs/distribution.md) ·
-[Docker](docs/docker.md) · [Homebrew](docs/homebrew.md) · [Nix](docs/nix.md).
+[Docker](docs/docker.md) · [Nix](docs/nix.md).
 
 <details>
 <summary><b>Build from source</b></summary>
@@ -100,8 +100,9 @@ The first stable release. Harmus is now something you install, update, and
 trust, not only something you build.
 
 - **One release, every channel.** The same verified archive ships as npm
-  packages, a Homebrew formula, a Nix flake, Docker images, and
-  `install.sh`/`install.ps1` archives. Nothing compiles on your machine unless
+  packages, a Nix flake, Docker images, and `install.sh`/`install.ps1`
+  archives, and feeds the Homebrew formulae in the separate
+  [`fumaly/homebrew-tap`](https://github.com/fumaly/homebrew-tap) tap. Nothing compiles on your machine unless
   you ask it to, and nothing needs Rust or Bun installed first.
 - **A real update system.** `harmus update --check` tells you what is newer,
   how this copy was installed, and exactly what will happen. It updates
