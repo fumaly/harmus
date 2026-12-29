@@ -211,8 +211,9 @@ mod tests {
         let c = ToolCtx::new(dir.clone(), dir.clone());
         let r = GrepTool.execute(&json!({ "pattern": "needle" }), &c);
         assert!(!r.error, "{}", r.output);
-        assert!(r.output.contains("src/a.ts:1"));
-        assert!(!r.output.contains("vendored"));
+        let output = r.output.replace('\\', "/");
+        assert!(output.contains("src/a.ts:1"), "{}", r.output);
+        assert!(!output.contains("vendored"), "{}", r.output);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

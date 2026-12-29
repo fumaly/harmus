@@ -139,8 +139,9 @@ mod tests {
         let c = ToolCtx::new(dir.clone(), dir.clone());
         let r = GlobTool.execute(&json!({ "pattern": "**/*.ts" }), &c);
         assert!(!r.error, "{}", r.output);
-        assert!(r.output.contains("src/nested/a.ts"));
-        assert!(!r.output.contains("dist/"));
+        let output = r.output.replace('\\', "/");
+        assert!(output.contains("src/nested/a.ts"), "{}", r.output);
+        assert!(!output.contains("dist/"), "{}", r.output);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

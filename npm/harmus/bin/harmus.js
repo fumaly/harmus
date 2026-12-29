@@ -16,7 +16,6 @@ const path = require("node:path");
 const PLATFORMS = {
     "linux-x64": "linux-x64",
     "linux-arm64": "linux-arm64",
-    "darwin-x64": "macos-x64",
     "darwin-arm64": "macos-arm64",
     "win32-x64": "windows-x64",
 };
@@ -27,7 +26,7 @@ function platformTarget() {
     if (!target) {
         console.error(
             `harmus: no binaries are published for ${process.platform}/${process.arch}.\n` +
-                "  supported: linux-x64, linux-arm64, macos-x64, macos-arm64, windows-x64\n" +
+                "  supported: linux-x64, linux-arm64, macos-arm64, windows-x64\n" +
                 "  build from source: https://github.com/fumaly/harmus#from-source",
         );
         process.exit(1);

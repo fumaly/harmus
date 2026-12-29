@@ -1862,10 +1862,13 @@ mod tests {
         assert!(ov.frameworks.contains(&"Axum".to_string()));
         assert!(ov.frameworks.contains(&"React".to_string()));
         assert!(ov.build_systems.contains(&"cargo".to_string()));
-        assert!(ov.entry_points.contains(&"src/main.rs".to_string()));
-        assert!(ov
+        let entry_points: Vec<String> = ov
             .entry_points
-            .contains(&"crates/core/src/main.rs".to_string()));
+            .iter()
+            .map(|path| path.replace('\\', "/"))
+            .collect();
+        assert!(entry_points.contains(&"src/main.rs".to_string()));
+        assert!(entry_points.contains(&"crates/core/src/main.rs".to_string()));
         assert!(ov.test_roots.contains(&"tests".to_string()));
         assert!(ov.dependencies.contains(&"serde".to_string()));
         assert!(ov.dependencies.contains(&"tokio".to_string()));

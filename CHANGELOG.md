@@ -16,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Removed
 
+- The `macos-x64` release target and its `@fumaly/harmus-macos-x64` npm package.
+  Intel macOS is no longer a supported prebuilt platform; the release matrix,
+  installer detection, npm shim, updater target map, and Nix `x86_64-darwin`
+  output were removed with it. Intel Mac users can build from source.
 - The Homebrew formula, its generation script, and its documentation from this
   repository. Formulae for fumaly software, including Harmus, are maintained in
   the separate [`fumaly/homebrew-tap`](https://github.com/fumaly/homebrew-tap)
@@ -28,12 +32,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   archive verifier falls back to Python for checksums and zip extraction;
   macOS BSD tar (`--sort=name`) and Windows runners without `zip` no longer
   fail the build
-- The release matrix uses the current GitHub-hosted macOS labels
-  (`macos-15-intel`, `macos-15`); `macos-13` and `macos-14` were retired, so the
-  macOS builds could not be scheduled
-- The Nix flake pins nixpkgs 26.05 and commits `flake.lock`, because
-  `nixos-unstable` dropped `x86_64-darwin` and the Intel Bun build; the release
-  `verify nix flake` job failed when it evaluated that system
+- The release matrix uses the current GitHub-hosted macOS label (`macos-15`);
+  `macos-13` and `macos-14` were retired, so the macOS build could not be
+  scheduled
+- The Nix flake pins nixpkgs 26.05 and commits `flake.lock` for reproducible
+  evaluation; the release `verify nix flake` job no longer evaluates the
+  unsupported `x86_64-darwin` system
 - `nix/package.nix` carries the real OpenTUI fixed-output hashes, builds from
   the `crates` workspace, and provides `git` for its tests, so
   `nix build .#default` no longer fails on a hash mismatch, a missing

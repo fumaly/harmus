@@ -25,7 +25,6 @@ let
         {
           x86_64-linux = "linux-x64";
           aarch64-linux = "linux-arm64";
-          x86_64-darwin = "darwin-x64";
           aarch64-darwin = "darwin-arm64";
         }
         .${stdenv.hostPlatform.system} or (throw "harmus: OpenTUI has no build for ${stdenv.hostPlatform.system}");
@@ -33,7 +32,6 @@ let
       hashes = {
         linux-x64 = "sha256-S1mBfDW5nu/6cCGF1jrkz13z/CA+7r3UKf/s2cvCtjQ=";
         linux-arm64 = "sha256-f5sfim5T7eJnHBmXfIJrULb+lzry9JtmnQ2kl8xGogQ=";
-        darwin-x64 = "sha256-FZbiMcaIir5FljxcQvWeltsJX2VE6188zx9il7Q/c2I=";
         darwin-arm64 = "sha256-bRBgrpyrPI0Uyrw7SblalIWn3Un2J1l4HM3zZz5/mb0=";
       };
     in
@@ -118,7 +116,6 @@ rustPlatform.buildRustPackage {
     platforms = [
       "x86_64-linux"
       "aarch64-linux"
-      "x86_64-darwin"
       "aarch64-darwin"
     ];
     sourceProvenance = [ lib.sourceTypes.fromSource ];

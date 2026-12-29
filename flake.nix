@@ -2,8 +2,8 @@
   description = "Harmus — a terminal coding agent (Rust engine, OpenTUI interface, Bun CLI)";
 
   inputs = {
-    # 26.05 supports x86_64-darwin and still ships an Intel Bun build.
-    # Unstable dropped both, so the Intel macOS output fails there.
+    # Pinned for reproducible evaluation. The flake no longer exposes
+    # x86_64-darwin, which nixos-unstable dropped.
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
   };
 
@@ -13,7 +13,6 @@
       systems = [
         "x86_64-linux"
         "aarch64-linux"
-        "x86_64-darwin"
         "aarch64-darwin"
       ];
       forEachSystem = f: nixpkgs.lib.genAttrs systems (system: f (import nixpkgs { inherit system; }));

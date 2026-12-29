@@ -80,7 +80,7 @@ mod tests {
         let files = walk_files(&dir);
         let names: Vec<String> = files
             .iter()
-            .map(|f| f.to_string_lossy().to_string())
+            .map(|f| f.to_string_lossy().replace('\\', "/"))
             .collect();
         assert!(names.contains(&"src/main.rs".to_string()));
         assert!(!names.iter().any(|n| n.contains("secrets")));

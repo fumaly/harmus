@@ -441,9 +441,11 @@ fn order_changes<'a>(plan: &Plan, changes: &'a [WorkspaceChange]) -> Vec<&'a Wor
 }
 
 fn relative(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root)
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|_| path.to_string_lossy().to_string())
+    let root = crate::security::canonicalish(root);
+    let path = crate::security::canonicalish(path);
+    path.strip_prefix(&root)
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| path.to_string_lossy().replace('\\', "/"))
 }
 
 #[cfg(test)]
@@ -458,6 +460,7 @@ mod tests {
             std::env::temp_dir().join(format!("harmus-int-{tag}-{}", crate::util::short_id()));
         std::fs::create_dir_all(&dir).unwrap();
         git::git(&dir, &["init", "-q"]).unwrap();
+        git::git(&dir, &["config", "core.autocrlf", "false"]).unwrap();
         git::git(&dir, &["config", "user.email", "test@example.com"]).unwrap();
         git::git(&dir, &["config", "user.name", "Test"]).unwrap();
         std::fs::write(dir.join("base.txt"), "base\n").unwrap();

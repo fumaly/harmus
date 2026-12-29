@@ -1490,9 +1490,10 @@ mod tests {
     fn project_root_detects_harmus_dir() {
         let dir = std::env::temp_dir().join(format!("harmus-test-{}", crate::util::short_id()));
         std::fs::create_dir_all(dir.join(".harmus")).unwrap();
-        assert_eq!(find_project_root(&dir), dir);
+        let root = dir.canonicalize().unwrap();
+        assert_eq!(find_project_root(&dir), root);
         // Nested dir still resolves to root.
         std::fs::create_dir_all(dir.join("sub/sub")).unwrap();
-        assert_eq!(find_project_root(&dir.join("sub/sub")), dir);
+        assert_eq!(find_project_root(&dir.join("sub/sub")), root);
     }
 }

@@ -2099,6 +2099,7 @@ mod tests {
     fn setup_repo() -> (std::path::PathBuf, Arc<Session>, Config) {
         let dir = temp_dir("repo");
         crate::git::git(&dir, &["init", "-q"]).unwrap();
+        crate::git::git(&dir, &["config", "core.autocrlf", "false"]).unwrap();
         crate::git::git(&dir, &["config", "user.email", "t@example.com"]).unwrap();
         crate::git::git(&dir, &["config", "user.name", "T"]).unwrap();
         std::fs::write(dir.join("README.md"), "base\n").unwrap();

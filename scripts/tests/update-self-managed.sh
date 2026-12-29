@@ -24,7 +24,6 @@ case "$(uname -s)-$(uname -m)" in
         Linux-x86_64 | Linux-amd64) TARGET="linux-x64" ;;
         Linux-aarch64 | Linux-arm64) TARGET="linux-arm64" ;;
         Darwin-arm64) TARGET="macos-arm64" ;;
-        Darwin-x86_64) TARGET="macos-x64" ;;
         *) echo "unsupported host for this test" >&2; exit 2 ;;
 esac
 

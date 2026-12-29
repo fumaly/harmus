@@ -25,12 +25,11 @@ You do **not** need Rust or Bun installed. The release carries its own runtime.
 | --- | --- | --- |
 | `linux-x64` | `harmus-v1.0.0-linux-x64.tar.gz` | glibc 2.31 or newer |
 | `linux-arm64` | `harmus-v1.0.0-linux-arm64.tar.gz` | glibc 2.31 or newer |
-| `macos-x64` | `harmus-v1.0.0-macos-x64.tar.gz` | Intel Macs, macOS 12+ |
 | `macos-arm64` | `harmus-v1.0.0-macos-arm64.tar.gz` | Apple Silicon, macOS 12+ |
 | `windows-x64` | `harmus-v1.0.0-windows-x64.zip` | CLI; the TUI is not built for Windows |
 
-musl (Alpine) builds are **not** published. On Alpine, use the Docker image or
-build from source.
+musl (Alpine) and Intel macOS builds are **not** published. On Alpine, use the
+Docker image or build from source. On an Intel Mac, build from source.
 
 ## npm, Bun, pnpm, and Yarn
 
@@ -42,7 +41,7 @@ yarn global add @fumaly/harmus      # Yarn Classic (1.x)
 ```
 
 The main package is a small shim. The binaries for your platform arrive as an
-optional dependency — `@fumaly/harmus-linux-x64`, `-linux-arm64`, `-macos-x64`,
+optional dependency — `@fumaly/harmus-linux-x64`, `-linux-arm64`,
 `-macos-arm64`, `-windows-x64` — which the package manager installs only when
 the operating system and CPU match. Nothing is downloaded by a postinstall
 script, and no package manager compiles anything.

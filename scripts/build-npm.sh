@@ -35,7 +35,6 @@ chmod +x "$platform_pkg/bin/"* 2>/dev/null || true
 case "$TARGET" in
         linux-x64) OS="linux" CPU="x64" ;;
         linux-arm64) OS="linux" CPU="arm64" ;;
-        macos-x64) OS="darwin" CPU="x64" ;;
         macos-arm64) OS="darwin" CPU="arm64" ;;
         windows-x64) OS="win32" CPU="x64" ;;
         *) echo "unknown npm target: $TARGET" >&2; exit 2 ;;
@@ -68,7 +67,7 @@ chmod +x "$main_pkg/bin/harmus.js"
 cp "$ROOT/npm/harmus/README.md" "$main_pkg/README.md"
 cp "$ROOT/LICENSE" "$main_pkg/LICENSE"
 
-python3 - "$main_pkg/package.json" "$VERSION" "${NPM_TARGETS:-linux-x64 linux-arm64 macos-x64 macos-arm64 windows-x64}" <<'PY'
+python3 - "$main_pkg/package.json" "$VERSION" "${NPM_TARGETS:-linux-x64 linux-arm64 macos-arm64 windows-x64}" <<'PY'
 import json, sys
 path, version, targets = sys.argv[1], sys.argv[2], sys.argv[3].split()
 pkg = {

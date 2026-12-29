@@ -53,7 +53,7 @@ are published with `SHA256SUMS` and a release manifest, and each installer
 verifies the checksum before anything is unpacked.
 
 Linux archives are linked against glibc 2.31 (x86_64 and ARM64). Published
-targets: `linux-x64`, `linux-arm64`, `macos-x64`, `macos-arm64`, `windows-x64`.
+targets: `linux-x64`, `linux-arm64`, `macos-arm64`, `windows-x64`.
 
 ```sh
 harmus update --check   # is there a newer release?
