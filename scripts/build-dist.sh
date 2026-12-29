@@ -226,11 +226,11 @@ stage, archive, epoch = sys.argv[1], sys.argv[2], int(sys.argv[3])
 with open(archive, "wb") as raw:
     with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=epoch, compresslevel=9) as gz:
         with tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as tf:
-            entries = []
+            entries = [("./", stage)]
             for root, dirs, files in os.walk(stage):
                 for name in dirs + files:
                     path = os.path.join(root, name)
-                    entries.append((os.path.relpath(path, stage), path))
+                    entries.append(("./" + os.path.relpath(path, stage), path))
             for arcname, path in sorted(entries):
                 info = tf.gettarinfo(path, arcname)
                 info.uid = info.gid = 0
