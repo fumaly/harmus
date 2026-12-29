@@ -115,7 +115,7 @@ fn advertises_and_serves_the_v06_capabilities() {
     let index = &response(&responses, 6)["result"];
     assert!(
         index["files"].as_u64().unwrap_or(0) >= 1,
-        "index should cover the fixture source: {index}"
+        "index should cover the fixture source at {cwd}: {index}"
     );
     assert!(
         index["stats"]["filesTotal"].as_u64().unwrap_or(0) >= 1,

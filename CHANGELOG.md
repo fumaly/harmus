@@ -28,6 +28,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Project root detection no longer treats the global `~/.harmus` directory as
+  a project marker, and the ignore walker strips Windows verbatim prefixes, so
+  `repo.index` indexes the working project instead of the home directory on
+  Windows
+
 - Release archives are written by portable Python tar/zip writers, and the
   archive verifier falls back to Python for checksums and zip extraction;
   macOS BSD tar (`--sort=name`) and Windows runners without `zip` no longer
