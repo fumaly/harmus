@@ -23,8 +23,7 @@
   <img alt="TypeScript" src="https://img.shields.io/badge/plugins-TypeScript-3178c6.svg" />
   <a href="https://github.com/fumaly/harmus/actions/workflows/ci.yml"><img alt="ci" src="https://img.shields.io/github/actions/workflow/status/fumaly/harmus/ci.yml?label=ci" /></a>
   <a href="https://github.com/fumaly/harmus/actions/workflows/release.yml"><img alt="release" src="https://img.shields.io/github/actions/workflow/status/fumaly/harmus/release.yml?label=release" /></a>
-  <a href="https://www.npmjs.com/package/@fumaly/harmus"><img alt="npm" src="https://img.shields.io/npm/v/@fumaly/harmus" /></a>
-</p>
+  </p>
 
 Harmus is a Fumaly project.
 
@@ -32,17 +31,20 @@ Harmus is a Fumaly project.
 
 The same release, verified the same way, through every channel.
 
-| Channel | Command |
-| --- | --- |
-| npm | `npm install -g @fumaly/harmus` |
-| Bun | `bun add -g @fumaly/harmus` |
-| pnpm | `pnpm add -g @fumaly/harmus` |
-| Yarn Classic | `yarn global add @fumaly/harmus` |
-| Homebrew | `brew tap fumaly/tap && brew install harmus` ([separate tap](https://github.com/fumaly/homebrew-tap)) |
-| Docker | `docker run --rm -it -v "$PWD:/workspace" ghcr.io/fumaly/harmus:latest` |
-| Nix | `nix run github:fumaly/harmus` |
-| Installer (Linux, macOS) | `curl -fsSL https://raw.githubusercontent.com/fumaly/harmus/main/install.sh \| sh` |
-| Installer (Windows) | `irm https://raw.githubusercontent.com/fumaly/harmus/main/install.ps1 \| iex` |
+```bash
+# YOLO
+curl -fsSL https://raw.githubusercontent.com/fumaly/harmus/main/install.sh | sh
+
+# Package managers
+npm i -g harmus@latest          # or bun/pnpm/yarn
+brew install fumaly/tap/harmus # macOS and Linux (recommended, always up to date)
+brew install harmus            # Official Homebrew formula
+docker run --rm -it -v "$PWD:/workspace" ghcr.io/fumaly/harmus:latest
+nix run github:fumaly/harmus   # Nix
+
+# Windows
+irm https://raw.githubusercontent.com/fumaly/harmus/main/install.ps1 | iex
+```
 
 Every channel installs the same prebuilt archive: the `harmus` launcher, the
 Rust engine `harmus-core`, the OpenTUI interface `harmus-tui`, the CLI bundle,
