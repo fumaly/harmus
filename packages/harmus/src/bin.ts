@@ -31,6 +31,7 @@ import { cmdContext, cmdSessions } from "./cli/context.ts";
 import { cmdPlugins } from "./cli/plugins.ts";
 import { cmdConfig } from "./cli/config.ts";
 import { cmdDoctor } from "./cli/doctor.ts";
+import { cmdUpdate, cachedUpdateNotice } from "./cli/update.ts";
 import { bold, dim, accent } from "./ansi.ts";
 
 const HELP = `${bold(`${PRODUCT} v${VERSION}`)} — ${dim("a coding agent")}
@@ -66,6 +67,7 @@ ${accent("COMMANDS")}
   artifacts          artifacts the agents posted (findings, ownership, blockers)
   autonomy           show the autonomy level and approval policy
   doctor             environment and self-test report
+  update             check for, install, or roll back a release
   version            print the version
 
 ${accent("ASK OPTIONS")}
@@ -117,6 +119,9 @@ async function main(): Promise<number> {
                         return await cmdConfig(rest);
                 case "doctor":
                         return await cmdDoctor(rest);
+                case "update":
+                case "upgrade":
+                        return cmdUpdate(rest);
                 case "verify": {
                         const result = spawnSync(findCore(), ["verify", ...rest], { stdio: "inherit" });
                         return result.status ?? 1;
@@ -148,9 +153,12 @@ async function main(): Promise<number> {
                 }
                 case "version":
                 case "--version":
-                case "-V":
+                case "-V": {
                         console.log(`${PRODUCT} v${VERSION} (harmus-cli on bun ${Bun.version})`);
+                        const notice = cachedUpdateNotice();
+                        if (notice) console.log(notice);
                         return 0;
+                }
                 case "help":
                 case "--help":
                 case "-h":

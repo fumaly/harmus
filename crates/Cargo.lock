@@ -146,8 +146,9 @@ dependencies = [
 
 [[package]]
 name = "harmus-core"
-version = "0.9.0"
+version = "1.0.0"
 dependencies = [
+ "flate2",
  "globset",
  "ignore",
  "libc",
@@ -158,8 +159,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "harmus-launcher"
+version = "1.0.0"
+
+[[package]]
 name = "harmus-tui"
-version = "0.9.0"
+version = "1.0.0"
 dependencies = [
  "harmus-core",
  "opentui",

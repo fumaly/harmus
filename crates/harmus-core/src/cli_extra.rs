@@ -1166,3 +1166,164 @@ pub fn cmd_trace(args: &[String]) -> i32 {
     print!("{}", harmus_core::trace::render(&records));
     0
 }
+
+/// `harmus-core update` — check for a newer release and, with `--yes`, install
+/// it through whichever path owns this installation.
+pub fn cmd_update(args: &[String]) -> i32 {
+    use harmus_core::update::{self, release::Channel, CheckOptions};
+
+    if has_flag(args, "--help") || has_flag(args, "-h") {
+        let help = [
+            "harmus-core update [options]",
+            "",
+            "Reports the installed version, the newest release in the channel, how",
+            "Harmus was installed, and what running the update would do.",
+            "",
+            "OPTIONS:",
+            "  --check              only check (the default when no flag is given)",
+            "  --yes | -y           perform the update when it is safe to do so",
+            "  --version <x.y.z>    target one release instead of the newest",
+            "  --channel <name>     stable (default) or preview",
+            "  --force              ignore the cached release metadata",
+            "  --rollback           restore the binaries kept by the last update",
+            "  --json               machine-readable report",
+            "",
+            "Package-manager installations are updated through their owner",
+            "(npm, Bun, pnpm, Yarn, Homebrew). Nix and Docker installations are",
+            "never modified in place; the correct commands are printed instead.",
+        ];
+        println!("{}", help.join("\n"));
+        return 0;
+    }
+
+    let cwd = cwd_arg(args);
+    let config = Config::load(&cwd);
+
+    let channel_flag = flag_value(args, "--channel")
+        .as_deref()
+        .and_then(Channel::parse);
+
+    // `--cached` and `--status` only read the local metadata cache.
+    if has_flag(args, "--cached") && !has_flag(args, "--status") {
+        if !config.updates.enabled || !config.updates.notify {
+            return 0;
+        }
+        let status = update::status_from_cache(&config.updates, channel_flag);
+        match status.notice() {
+            Some(notice) => println!("{notice}"),
+            None => return 0,
+        }
+        return 0;
+    }
+
+    if has_flag(args, "--status") {
+        let status = update::status_from_cache(&config.updates, channel_flag);
+        if has_flag(args, "--json") {
+            println!("{}", status.to_json());
+        } else {
+            print!("{}", status.render());
+        }
+        return 0;
+    }
+
+    let channel = match flag_value(args, "--channel").as_deref() {
+        None => None,
+        Some(name) => match Channel::parse(name) {
+            Some(channel) => Some(channel),
+            None => {
+                eprintln!("harmus-core update: unknown channel `{name}` (use stable or preview)");
+                return 2;
+            }
+        },
+    };
+
+    if has_flag(args, "--rollback") {
+        let installation = update::detect::detect();
+        return match update::rollback(&installation) {
+            Ok(message) => {
+                if has_flag(args, "--json") {
+                    println!("{}", json!({ "ok": true, "message": message }));
+                } else {
+                    println!("{message}");
+                }
+                0
+            }
+            Err(error) => {
+                if has_flag(args, "--json") {
+                    println!("{}", json!({ "ok": false, "error": error }));
+                } else {
+                    eprintln!("harmus-core update: {error}");
+                }
+                1
+            }
+        };
+    }
+
+    let options = CheckOptions {
+        version: flag_value(args, "--version"),
+        channel,
+        force: has_flag(args, "--force"),
+        timeout: Some(std::time::Duration::from_secs(config.updates.timeout_secs)),
+    };
+    let status = update::check(&config.updates, &options);
+    let approve = has_flag(args, "--yes") || has_flag(args, "-y") || has_flag(args, "--install");
+    let json = has_flag(args, "--json");
+
+    if !approve {
+        if json {
+            println!("{}", status.to_json());
+        } else {
+            print!("{}", status.render());
+        }
+        return if status.error.is_some() && status.latest.is_none() {
+            1
+        } else {
+            0
+        };
+    }
+
+    if status.error.is_some() && status.latest.is_none() {
+        if json {
+            println!("{}", status.to_json());
+        } else {
+            print!("{}", status.render());
+        }
+        return 1;
+    }
+
+    let mut steps: Vec<String> = Vec::new();
+    let result = update::run(&status, true, &mut |step| {
+        if !json {
+            eprintln!("  {step}");
+        }
+        steps.push(step.to_string());
+    });
+    match result {
+        Ok(message) => {
+            if json {
+                let mut value = status.to_json();
+                value["ok"] = json!(true);
+                value["message"] = json!(message);
+                value["steps"] = json!(steps);
+                println!("{value}");
+            } else {
+                print!("{}", status.render());
+                println!("\n{message}");
+            }
+            0
+        }
+        Err(error) => {
+            if json {
+                let mut value = status.to_json();
+                value["ok"] = json!(false);
+                value["error"] = json!(error);
+                value["steps"] = json!(steps);
+                println!("{value}");
+            } else {
+                print!("{}", status.render());
+                eprintln!("\nharmus-core update: {error}");
+            }
+            1
+        }
+    }
+}

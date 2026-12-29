@@ -32,7 +32,7 @@ fn run(args: Vec<String>) -> i32 {
         Some("version") | Some("--version") | Some("-V") => {
             println!(
                 "harmus-core {} — {} v{} by {}",
-                env!("CARGO_PKG_VERSION"),
+                harmus_core::VERSION,
                 harmus_core::PRODUCT,
                 harmus_core::VERSION,
                 harmus_core::VENDOR
@@ -59,6 +59,7 @@ fn run(args: Vec<String>) -> i32 {
         Some("mcp") => cli_extra::cmd_mcp(&args[1..]),
         Some("artifacts") => cli_extra::cmd_artifacts(&args[1..]),
         Some("autonomy") => cli_extra::cmd_autonomy(&args[1..]),
+        Some("update") => cli_extra::cmd_update(&args[1..]),
         Some("git") => cmd_git(&args[1..]),
         Some("models") => cmd_models(&args[1..]),
         Some("tools") => cmd_tools(),
@@ -107,6 +108,8 @@ USAGE:
   harmus-core artifacts [--session <id>] [--json]  inspect the artifacts agents posted
   harmus-core mcp [list] [--json]                  inspect configured MCP servers and tools
   harmus-core autonomy [--json]                    show the autonomy level and approval policy
+  harmus-core update [--check|--yes] [--version x.y.z] [--channel stable|preview]
+                                                   check for releases or update this installation
   harmus-core git [status|diff|summary] [--cwd]    inspect the repository (read-only)
   harmus-core models [--provider <id>]             list models (API + local)
   harmus-core tools                                list built-in tools
@@ -1055,7 +1058,7 @@ fn cmd_models(args: &[String]) -> i32 {
     }
     println!("{:<46} {:<7} CONTEXT", "MODEL", "KIND");
     for (id, kind, ctx) in rows {
-        println!("{:<46} {:<7} {ctx}", id, kind);
+        println!("{id:<46} {kind:<7} {ctx}");
     }
     0
 }

@@ -29,4 +29,4 @@ export type {
         PluginSettings,
 } from "./plugins/loader.ts";
 export { activate, bindToBridge } from "./plugins/runtime.ts";
-export const VERSION = "0.9.0";
+export { VERSION } from "./version.ts";

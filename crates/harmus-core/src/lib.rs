@@ -45,13 +45,14 @@ pub mod testrunner;
 pub mod tools;
 pub mod trace;
 pub mod types;
+pub mod update;
 pub mod util;
 pub mod verify;
 pub mod workflow;
 pub mod workspace;
 
-/// Core crate version.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Product version, from the repository `VERSION` file (see `build.rs`).
+pub const VERSION: &str = env!("HARMUS_VERSION");
 /// Product display name.
 pub const PRODUCT: &str = "Harmus";
 /// Vendor.

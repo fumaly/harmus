@@ -21,6 +21,7 @@ use harmus_core::plan::Plan;
 use harmus_core::security::ApprovalRequest;
 use harmus_core::session::{self, Session};
 use harmus_core::system::build_system_prompt;
+use harmus_core::update as updater;
 use harmus_core::verify::VerificationReport;
 use opentui::input::KeyEventKind;
 use opentui::native::MouseTracking;
@@ -526,6 +527,12 @@ enum UiMsg {
     Entries(Vec<Entry>),
     Notice(String),
     Resumed(Box<Result<Arc<Session>, String>>),
+    /// Result of an explicit `/update` check.
+    UpdateCheck(Box<updater::UpdateStatus>),
+    /// Result of the startup update check; shown as a single line.
+    UpdateNotice(Box<updater::UpdateStatus>),
+    /// Progress line from a running update.
+    Progress(String),
 }
 
 #[derive(Clone)]
@@ -627,7 +634,7 @@ fn run() -> opentui::Result<()> {
                 return Ok(());
             }
             "version" | "--version" | "-V" => {
-                println!("harmus-tui {}", env!("CARGO_PKG_VERSION"));
+                println!("harmus-tui {}", harmus_core::VERSION);
                 return Ok(());
             }
             _ => initial = Some(arg),
@@ -793,6 +800,14 @@ fn run() -> opentui::Result<()> {
         write_rows(&state, banner_rows),
     )?;
     state.ui.dirty.set(false);
+
+    // Optional startup check: one cached release lookup in the background, so
+    // the event loop is never blocked and nothing is installed without consent.
+    if updater::check_due(&state.config.updates) {
+        state.ui.begin_background();
+        spawn_update_check(state.tx.clone(), state.config.clone(), false, true);
+        schedule(&app, &state);
+    }
 
     {
         let st = state.clone();
@@ -1253,6 +1268,32 @@ fn pump(cx: &mut Cx<'_>, st: &AppState) {
                 st.ui.set_activity(Some("awaiting approval".into()));
                 refresh_detail(st);
             }
+            UiMsg::UpdateCheck(status) => {
+                st.ui.end_background();
+                st.ui.set_activity(None);
+                let actionable = matches!(
+                    status.action,
+                    updater::Action::SelfManaged | updater::Action::PackageManager { .. }
+                );
+                st.ui.push(Entry::new(EntryKind::Info, "", status.render()));
+                if actionable {
+                    st.ui.info(
+                        "run /update yes to install it — nothing changes until then".to_string(),
+                    );
+                }
+            }
+            UiMsg::UpdateNotice(status) => {
+                st.ui.end_background();
+                st.ui.set_activity(None);
+                if let Some(notice) = status.notice() {
+                    if st.config.updates.notify {
+                        st.ui.info(notice);
+                    }
+                }
+            }
+            UiMsg::Progress(step) => {
+                st.ui.set_activity(Some(step));
+            }
             UiMsg::Entries(entries) => {
                 st.ui.end_background();
                 for entry in entries {
@@ -1613,6 +1654,7 @@ fn handle_command(cx: &mut Cx<'_>, st: &AppState, line: String) {
                 "/evidence — show the latest verification evidence",
                 "/trace — structured timeline of this session's events",
                 "/project — languages, tooling, index, memory, and session overview",
+                "/update [yes|rollback] — check for, install, or revert a release",
                 "/deliver — prepare a commit proposal (commits need CLI approval)",
                 "/skills [task] — list skills and usage, or recommend one for a task",
                 "/memory [diagnose] — inspect project memory or its quality checks",
@@ -1890,6 +1932,56 @@ fn handle_command(cx: &mut Cx<'_>, st: &AppState, line: String) {
                 vec![Entry::new(EntryKind::Info, "", body)]
             });
         }
+        "/update" => {
+            let argument = rest.trim().to_ascii_lowercase();
+            match argument.as_str() {
+                "" | "check" => {
+                    if st.ui.running.get() {
+                        st.ui.error(
+                            "an agent turn is running; press Esc to cancel it, then /update"
+                                .to_string(),
+                        );
+                        return;
+                    }
+                    st.ui.begin_background();
+                    st.ui.set_activity(Some("checking for updates".to_string()));
+                    spawn_update_check(st.tx.clone(), st.config.clone(), true, false);
+                    schedule(cx.app(), st);
+                }
+                "yes" | "install" | "apply" => {
+                    if st.ui.running.get() {
+                        st.ui.error(
+                            "an agent turn is running; press Esc to cancel it, then /update yes"
+                                .to_string(),
+                        );
+                        return;
+                    }
+                    let status = updater::status_from_cache(&st.config.updates, None);
+                    let actionable = matches!(
+                        status.action,
+                        updater::Action::SelfManaged | updater::Action::PackageManager { .. }
+                    );
+                    if !actionable {
+                        st.ui.push(Entry::new(EntryKind::Info, "", status.render()));
+                        return;
+                    }
+                    st.ui.begin_background();
+                    st.ui.set_activity(Some("updating Harmus".to_string()));
+                    spawn_update_apply(st.tx.clone(), status);
+                    schedule(cx.app(), st);
+                }
+                "rollback" => {
+                    let installation = updater::detect::detect();
+                    match updater::rollback(&installation) {
+                        Ok(message) => st.ui.info(message),
+                        Err(error) => st.ui.error(format!("rollback failed: {error}")),
+                    }
+                }
+                other => st.ui.error(format!(
+                    "unknown /update argument `{other}` (use /update, /update yes, or /update rollback)"
+                )),
+            }
+        }
         "/deliver" => {
             if st.ui.running.get() {
                 st.ui.error("a turn is running — wait for it to finish");
@@ -2036,6 +2128,28 @@ fn handle_command(cx: &mut Cx<'_>, st: &AppState, line: String) {
             }
         }
         "/status" => {
+            let update = updater::status_from_cache(&st.config.updates, None);
+            st.ui.info(format!(
+                "update: {} · channel {} · {}{}",
+                update.installation.source.display(),
+                update.channel,
+                update
+                    .latest_version()
+                    .map(|latest| format!(
+                        "latest {latest}{}",
+                        if update.update_available {
+                            " (available)"
+                        } else {
+                            ""
+                        }
+                    ))
+                    .unwrap_or_else(|| "no cached release metadata".to_string()),
+                if update.update_available {
+                    " · /update"
+                } else {
+                    ""
+                }
+            ));
             let current = st.session.borrow().clone();
             let usage = current.usage_snapshot();
             let tokens =
@@ -3269,6 +3383,59 @@ where
     std::thread::spawn(move || {
         let entries = work();
         let _ = tx.send(UiMsg::Entries(entries));
+    });
+}
+
+/// Check for releases in a worker thread; the UI thread stays responsive.
+fn spawn_update_check(tx: mpsc::Sender<UiMsg>, config: Config, force: bool, notice_only: bool) {
+    std::thread::spawn(move || {
+        let options = updater::CheckOptions {
+            force,
+            timeout: Some(std::time::Duration::from_secs(config.updates.timeout_secs)),
+            ..Default::default()
+        };
+        let status = updater::check(&config.updates, &options);
+        let message = if notice_only {
+            UiMsg::UpdateNotice(Box::new(status))
+        } else {
+            UiMsg::UpdateCheck(Box::new(status))
+        };
+        let _ = tx.send(message);
+    });
+}
+
+/// Run the planned update in a worker thread, reporting progress as it goes.
+fn spawn_update_apply(tx: mpsc::Sender<UiMsg>, status: updater::UpdateStatus) {
+    std::thread::spawn(move || {
+        let progress_tx = tx.clone();
+        let mut steps: Vec<String> = Vec::new();
+        let mut progress = |step: &str| {
+            steps.push(step.to_string());
+            let _ = progress_tx.send(UiMsg::Progress(step.to_string()));
+        };
+        let result = updater::run(&status, true, &mut progress);
+        let mut body = String::from("Harmus update\n\n");
+        if !steps.is_empty() {
+            for step in &steps {
+                body.push_str(&format!("  {step}\n"));
+            }
+            body.push('\n');
+        }
+        let entry = match result {
+            Ok(message) => {
+                body.push_str(&message);
+                Entry::new(EntryKind::Info, "", body)
+            }
+            Err(error) => {
+                body.push_str(&format!(
+                    "The update did not complete: {error}\n\
+                     The installed version is unchanged. If Harmus reported a restored\n\
+                     installation, run `harmus version` to confirm."
+                ));
+                Entry::new(EntryKind::Error, "", body)
+            }
+        };
+        let _ = tx.send(UiMsg::Entries(vec![entry]));
     });
 }
 

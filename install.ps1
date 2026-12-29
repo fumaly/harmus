@@ -1,179 +1,114 @@
-# Harmus installer — Windows (PowerShell).
+# Harmus installer for Windows.
 #
-# Installs: the `harmus` CLI (TypeScript on Bun), the Rust binaries
-# `harmus-core` and `harmus-tui` (the OpenTUI interface), and the bundled
-# plugin SDK, into %USERPROFILE%\.harmus by default.
+#   irm https://raw.githubusercontent.com/fumaly/harmus/main/install.ps1 | iex
 #
-# Usage:
-#   irm https://raw.githubusercontent.com/Fumaly/harmus/main/install.ps1 | iex
+# Installs the official `harmus-v<version>-windows-x64.zip` release archive into
+# %LOCALAPPDATA%\Harmus (or $env:HARMUS_HOME): the `harmus` launcher, the Rust
+# engine, the OpenTUI interface, the CLI bundle, and the Bun runtime it needs.
+# No Rust or Bun toolchain is required.
 #
-# Options (set before invoking):
-#   $env:HARMUS_REPO     git repo     (default: Fumaly/harmus)
-#   $env:HARMUS_TAG       tag/branch   (default: main)
-#   $env:HARMUS_HOME      install root (default: ~\.harmus)
-#   $env:HARMUS_SRC_DIR   existing checkout to build from
-#   $env:HARMUS_SKIP_TUI  "1" to skip the TUI (and OpenTUI native setup)
-#   $env:HARMUS_INSTALL_MODE  auto (default), prebuilt, or source
-#   $env:HARMUS_VERSION       release version for prebuilt binaries
+# Flags:
+#   -Version <x.y.z>   release to install (default: newest stable)
+#   -Home <dir>        install root
+#   -Repo <owner/name> releases repository (default: fumaly/harmus)
+#   -Source            build from a checkout instead of the archive
+#   -Help
+param(
+    [string]$Version = $env:HARMUS_VERSION,
+    [string]$Home = $(if ($env:HARMUS_HOME) { $env:HARMUS_HOME } else { Join-Path $env:LOCALAPPDATA 'Harmus' }),
+    [string]$Repo = $(if ($env:HARMUS_REPO) { $env:HARMUS_REPO } else { 'fumaly/harmus' }),
+    [switch]$Source,
+    [switch]$Help
+)
 
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = 'Stop'
 
-$Repo = if ($env:HARMUS_REPO) { $env:HARMUS_REPO } else { "Fumaly/harmus" }
-$Tag = if ($env:HARMUS_TAG) { $env:HARMUS_TAG } else { "main" }
-$HomeDir = if ($env:HARMUS_HOME) { $env:HARMUS_HOME } else { Join-Path $env:USERPROFILE ".harmus" }
-$SrcExplicit = [bool]$env:HARMUS_SRC_DIR
-$SrcDir = if ($SrcExplicit) { $env:HARMUS_SRC_DIR } else { Join-Path $HomeDir "src" }
-$BinDir = Join-Path $HomeDir "bin"
-$SkipTui = ($env:HARMUS_SKIP_TUI -eq "1")
-$Mode = if ($env:HARMUS_INSTALL_MODE) { $env:HARMUS_INSTALL_MODE } else { "auto" }
-if ($env:HARMUS_SRC_DIR -and -not $env:HARMUS_INSTALL_MODE) { $Mode = "source" }
-$Version = if ($env:HARMUS_VERSION) { $env:HARMUS_VERSION } else { "" }
+function Say($message) { Write-Host "harmus: $message" -ForegroundColor Cyan }
+function Die($message) { Write-Host "harmus: $message" -ForegroundColor Red; exit 1 }
 
-function Say($msg) { Write-Host "harmus: $msg" -ForegroundColor Cyan }
-function Die($msg) { Write-Host "harmus: $msg" -ForegroundColor Red; exit 1 }
-
-# Resolve the release before cloning so the launcher and binaries match.
-if (-not $Version -and $Tag -match '^v(.+)$') { $Version = $Matches[1] }
-if (-not $Version -and $Tag -eq "main" -and $Mode -ne "source") {
-        try {
-                $release = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/latest"
-                if ($release.tag_name -match '^v?(.+)$') { $Version = $Matches[1] }
-        } catch { }
+if ($Help) {
+    Get-Content $PSCommandPath | Select-Object -First 22 | ForEach-Object { $_ -replace '^# ?', '' }
+    exit 0
 }
-if ($Tag -eq "main" -and $Version -and $Mode -ne "source") { $Tag = "v$Version" }
 
-# --- 1. dependencies -------------------------------------------------------
-if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Die "git is required: https://git-scm.com/download/win" }
-
-if (-not (Get-Command bun -ErrorAction SilentlyContinue)) {
-	Say "installing Bun (the TypeScript runtime harmus runs on)…"
-	irm bun.sh/install.ps1 | iex
-	$env:Path = "$env:USERPROFILE\.bun\bin;" + $env:Path
+if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
+    Die "no prebuilt Windows release for $env:PROCESSOR_ARCHITECTURE; build from source with -Source"
 }
-if (-not (Get-Command bun -ErrorAction SilentlyContinue)) { Die "Bun did not install: https://bun.sh" }
 
-function Install-Rust {
-        if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
-                Say "installing the Rust toolchain (for a source build)…"
-                $rustup = Join-Path $env:TEMP "rustup-init.exe"
-                Invoke-WebRequest https://win.rustup.rs/x86_64 -OutFile $rustup -UseBasicParsing
-                & $rustup -y --profile minimal | Out-Null
-                $env:Path = "$env:USERPROFILE\.cargo\bin;" + $env:Path
+if (-not $Version) {
+    try {
+        $release = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/latest"
+        $Version = $release.tag_name.TrimStart('v')
+    } catch { Die 'could not determine the newest release; pass -Version' }
+}
+
+if ($Source) {
+    Die 'the source build path is not implemented for Windows; install WSL and use install.sh, or read docs/installation.md'
+}
+
+$asset = "harmus-v$Version-windows-x64.zip"
+$base = if ($env:HARMUS_RELEASE_BASE) { $env:HARMUS_RELEASE_BASE } else { "https://github.com/$Repo/releases/download/v$Version" }
+$tmp = Join-Path $env:TEMP ("harmus-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+
+try {
+    Say "downloading Harmus v$Version for windows-x64..."
+    Invoke-WebRequest -Uri "$base/$asset" -OutFile (Join-Path $tmp $asset)
+    Invoke-WebRequest -Uri "$base/SHA256SUMS" -OutFile (Join-Path $tmp 'SHA256SUMS')
+
+    $expected = (Get-Content (Join-Path $tmp 'SHA256SUMS') |
+        Where-Object { $_ -match "\s\*?$([regex]::Escape($asset))$" } |
+        ForEach-Object { ($_ -split '\s+')[0] } | Select-Object -First 1)
+    if (-not $expected) { Die "$asset is not listed in SHA256SUMS - refusing to install" }
+    $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $tmp $asset)).Hash.ToLower()
+    if ($actual -ne $expected.ToLower()) { Die "checksum mismatch for $asset" }
+    Say 'checksum verified.'
+
+    Expand-Archive -LiteralPath (Join-Path $tmp $asset) -DestinationPath (Join-Path $tmp 'pkg') -Force
+    $staged = Join-Path $tmp 'pkg'
+    if (-not (Test-Path (Join-Path $staged 'bin\harmus-core.exe'))) { Die "$asset does not contain bin/harmus-core.exe" }
+
+    $backup = Join-Path $Home ".backup-install-$Version"
+    if (Test-Path $backup) { Remove-Item $backup -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $backup | Out-Null
+    foreach ($dir in 'bin', 'lib', 'share') {
+        $target = Join-Path $Home $dir
+        if (Test-Path $target) { Move-Item $target (Join-Path $backup $dir) }
+    }
+
+    foreach ($dir in 'bin', 'lib', 'share') {
+        Copy-Item -Recurse -Force (Join-Path $staged $dir) (Join-Path $Home $dir)
+    }
+
+    $reported = & (Join-Path $Home 'bin\harmus.exe') version 2>$null | Select-Object -First 1
+    if ($reported -notmatch [regex]::Escape("v$Version")) {
+        foreach ($dir in 'bin', 'lib', 'share') {
+            Remove-Item -Recurse -Force (Join-Path $Home $dir) -ErrorAction SilentlyContinue
+            if (Test-Path (Join-Path $backup $dir)) { Move-Item (Join-Path $backup $dir) (Join-Path $Home $dir) }
         }
-        if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { Die "Rust did not install: https://rustup.rs" }
+        Die "the new installation does not start ($reported) - the previous version is still in place"
+    }
+
+    $marker = [ordered]@{
+        method      = 'install.sh'
+        version     = $Version
+        prefix      = $Home
+        installedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    }
+    $marker | ConvertTo-Json | Set-Content (Join-Path $Home 'install.json')
+
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    if ($userPath -notlike "*$(Join-Path $Home 'bin')*") {
+        [Environment]::SetEnvironmentVariable('Path', "$(Join-Path $Home 'bin');$userPath", 'User')
+        Say "added $(Join-Path $Home 'bin') to your user PATH (open a new terminal)"
+    }
+    Say "installed $reported"
+} finally {
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# --- 2. sources ------------------------------------------------------------
-if (-not (Test-Path (Join-Path $SrcDir "package.json"))) {
-	Say "cloning $Repo ($Tag) to $SrcDir…"
-	New-Item -ItemType Directory -Force -Path $HomeDir | Out-Null
-	git clone --depth 1 --branch $Tag "https://github.com/$Repo.git" $SrcDir
-	if (-not $?) { Die "git clone failed" }
-} elseif (-not $SrcExplicit) {
-        Say "updating existing checkout at $SrcDir…"
-        git -C $SrcDir fetch --tags --quiet
-        git -C $SrcDir checkout --quiet $Tag
-        if (-not $?) { Die "could not check out $Tag in $SrcDir; commit or stash local changes, or set HARMUS_SRC_DIR" }
-}
-
-# --- 3. TypeScript layer ----------------------------------------------------
-Say "installing TypeScript dependencies (bun install)…"
-Push-Location $SrcDir
-bun install
-Pop-Location
-
-# --- 4. binaries: prebuilt release, or source build -----------------------
-New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
-$Prebuilt = $false
-if ($Mode -ne "source" -and $Version) {
-        $Asset = "harmus-$Version-windows-x64.tar.gz"
-        $Url = "https://github.com/$Repo/releases/download/v$Version/$Asset"
-        Say "downloading Harmus v$Version for windows-x64…"
-        $Tmp = Join-Path $env:TEMP ("harmus-" + [guid]::NewGuid().ToString())
-        New-Item -ItemType Directory -Force -Path $Tmp | Out-Null
-        try {
-                Invoke-WebRequest $Url -OutFile (Join-Path $Tmp $Asset) -UseBasicParsing
-                Invoke-WebRequest "$Url.sha256" -OutFile (Join-Path $Tmp "$Asset.sha256") -UseBasicParsing
-                $expected = (Get-Content (Join-Path $Tmp "$Asset.sha256") -TotalCount 1).Split()[0].ToLower()
-                $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $Tmp $Asset)).Hash.ToLower()
-                if ($expected -ne $actual) { throw "checksum mismatch" }
-                $Pkg = Join-Path $Tmp "pkg"
-                New-Item -ItemType Directory -Force -Path $Pkg | Out-Null
-                tar -xzf (Join-Path $Tmp $Asset) -C $Pkg
-                if (-not $?) { throw "could not extract the archive" }
-                Copy-Item (Join-Path $Pkg "harmus-core.exe") $BinDir -Force
-                if ((-not $SkipTui) -and (Test-Path (Join-Path $Pkg "harmus-tui.exe"))) {
-                        Copy-Item (Join-Path $Pkg "harmus-tui.exe") $BinDir -Force
-                }
-                $Prebuilt = $true
-                Say "installed prebuilt binaries (checksum verified)."
-        } catch {
-                Say "prebuilt download unavailable ($($_.Exception.Message))."
-                if ($Mode -eq "prebuilt") { Remove-Item $Tmp -Recurse -Force; Die "no verified prebuilt release for windows-x64 v$Version" }
-                Say "falling back to a source build."
-        } finally {
-                Remove-Item $Tmp -Recurse -Force -ErrorAction SilentlyContinue
-        }
-}
-if (-not $Prebuilt) {
-        Install-Rust
-        Say "building harmus-core (Rust, --locked)…"
-        Push-Location (Join-Path $SrcDir "crates")
-        cargo build --release --locked -p harmus-core
-        if (-not $?) { Pop-Location; Die "cargo build harmus-core failed" }
-        if (-not $SkipTui) {
-                Say "fetching the OpenTUI native library and building harmus-tui…"
-                $OpentuiVersion = "0.9.18"
-                $LibDir = Join-Path $SrcDir "crates\opentui-native\lib"
-                if (-not (Test-Path (Join-Path $LibDir "opentui.h"))) {
-                        $zip = "opentui-native-v$OpentuiVersion-windows-x64.zip"
-                        $url = "https://github.com/anomalyco/opentui/releases/download/v$OpentuiVersion/$zip"
-                        New-Item -ItemType Directory -Force -Path $LibDir | Out-Null
-                        Invoke-WebRequest $url -OutFile "$env:TEMP\$zip" -UseBasicParsing
-                        Expand-Archive "$env:TEMP\$zip" -DestinationPath $LibDir -Force
-                        Remove-Item "$env:TEMP\$zip"
-                }
-                $env:OPENTUI_LIB_DIR = $LibDir
-                cargo build --release --locked -p harmus-tui
-                if ($?) {
-                        Say "harmus-tui built (OpenTUI interface)."
-                        Copy-Item (Join-Path $SrcDir "crates\target\release\harmus-tui.exe") $BinDir -Force
-                } else {
-                        Say "harmus-tui build failed — continuing without the TUI (harmus ask still works)."
-                }
-        }
-        Copy-Item (Join-Path $SrcDir "crates\target\release\harmus-core.exe") $BinDir -Force
-        Pop-Location
-}
-
-# The `harmus` launcher: Bun runs the TypeScript CLI from the checkout.
-$launcher = Join-Path $BinDir "harmus.cmd"
-@"
-@echo off
-rem Harmus CLI launcher — created by install.ps1
-set HARMUS_BIN_DIR=$BinDir
-set HARMUS_REPO_DIR=$SrcDir
-bun "$SrcDir\packages\harmus\src\bin.ts" %*
-"@ | Set-Content $launcher -Encoding ASCII
-
-# --- 7. PATH ---------------------------------------------------------------
-$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-if ($userPath -notlike "*$BinDir*") {
-	[Environment]::SetEnvironmentVariable("Path", "$BinDir;" + $userPath, "User")
-	Say "added $BinDir to your user PATH (open a new terminal to pick it up)."
-}
-
-# --- 8. done ---------------------------------------------------------------
-Say "installed."
-Write-Host ""
-Write-Host "  harmus      $launcher"
-Write-Host "  harmus-core $BinDir\harmus-core.exe"
-if (Test-Path (Join-Path $BinDir "harmus-tui.exe")) { Write-Host "  harmus-tui  $BinDir\harmus-tui.exe (OpenTUI interface)" }
-Write-Host ""
-Write-Host "next steps:"
-Write-Host "  1. harmus models            # pick a model (API key or local runtime)"
-Write-Host "  2. harmus init              # scaffold .harmus, harmus.md, .harmusignore"
-Write-Host "  3. harmus                   # the interactive TUI — or harmus ask '...'"
-Write-Host "  docs: docs\ in the repo · https://github.com/$Repo"
-Write-Host ""
-Say "Harmus"
+Write-Host ''
+Write-Host '  1. harmus models   # pick a model'
+Write-Host '  2. harmus init     # scaffold a project'
+Write-Host '  3. harmus          # the interactive TUI'
+Write-Host '  4. harmus update   # check for newer releases'

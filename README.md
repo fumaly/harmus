@@ -21,38 +21,47 @@
   <img alt="Rust" src="https://img.shields.io/badge/core-Rust-orange.svg" />
   <img alt="Bun" src="https://img.shields.io/badge/runtime-Bun-black.svg" />
   <img alt="TypeScript" src="https://img.shields.io/badge/plugins-TypeScript-3178c6.svg" />
+  <a href="https://github.com/fumaly/harmus/actions/workflows/ci.yml"><img alt="ci" src="https://img.shields.io/github/actions/workflow/status/fumaly/harmus/ci.yml?label=ci" /></a>
+  <a href="https://github.com/fumaly/harmus/actions/workflows/release.yml"><img alt="release" src="https://img.shields.io/github/actions/workflow/status/fumaly/harmus/release.yml?label=release" /></a>
+  <a href="https://www.npmjs.com/package/@fumaly/harmus"><img alt="npm" src="https://img.shields.io/npm/v/@fumaly/harmus" /></a>
 </p>
 
 Harmus is a Fumaly project.
 
 ## Install
 
-**Linux / macOS**
+The same release, verified the same way, through every channel.
+
+| Channel | Command |
+| --- | --- |
+| npm | `npm install -g @fumaly/harmus` |
+| Bun | `bun add -g @fumaly/harmus` |
+| pnpm | `pnpm add -g @fumaly/harmus` |
+| Yarn Classic | `yarn global add @fumaly/harmus` |
+| Homebrew | `brew tap fumaly/tap && brew install harmus` |
+| Docker | `docker run --rm -it -v "$PWD:/workspace" ghcr.io/fumaly/harmus:latest` |
+| Nix | `nix run github:fumaly/harmus` |
+| Installer (Linux, macOS) | `curl -fsSL https://raw.githubusercontent.com/fumaly/harmus/main/install.sh \| sh` |
+| Installer (Windows) | `irm https://raw.githubusercontent.com/fumaly/harmus/main/install.ps1 \| iex` |
+
+Every channel installs the same prebuilt archive: the `harmus` launcher, the
+Rust engine `harmus-core`, the OpenTUI interface `harmus-tui`, the CLI bundle,
+and the Bun runtime it needs. **No Rust or Bun toolchain is required.** Archives
+are published with `SHA256SUMS` and a release manifest, and each installer
+verifies the checksum before anything is unpacked.
+
+Linux archives are linked against glibc 2.31 (x86_64 and ARM64). Published
+targets: `linux-x64`, `linux-arm64`, `macos-x64`, `macos-arm64`, `windows-x64`.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Fumaly/harmus/main/install.sh | sh
+harmus update --check   # is there a newer release?
+harmus update           # install it, the way this copy was installed
+harmus doctor           # environment, install source, update channel
 ```
 
-**Windows (PowerShell)**
-
-```powershell
-irm https://raw.githubusercontent.com/Fumaly/harmus/main/install.ps1 | iex
-```
-
-Both installers set up Bun, then use checksum-verified prebuilt binaries from
-the matching GitHub release when one exists. If no verified archive is
-available they fall back to a locked source build (installing the Rust
-toolchain only in that case). `harmus` and `harmus-core` are placed on your
-`PATH` inside `~/.harmus/bin`; on Linux and macOS the prebuilt `harmus-tui`
-is installed too. Linux archives target glibc 2.31 or newer on x86_64 and
-ARM64. Windows currently uses the CLI (`harmus ask`, `harmus review`) while
-the TUI is built from source on Unix hosts.
-
-```sh
-sh install.sh --tag v0.7.0      # explicit release
-sh install.sh --source          # force a source build
-sh install.sh --prebuilt        # fail instead of falling back
-```
+Full details: [installation](docs/installation.md) ·
+[updates](docs/updates.md) · [distribution](docs/distribution.md) ·
+[Docker](docs/docker.md) · [Homebrew](docs/homebrew.md) · [Nix](docs/nix.md).
 
 <details>
 <summary><b>Build from source</b></summary>
@@ -60,9 +69,17 @@ sh install.sh --prebuilt        # fail instead of falling back
 <br />
 
 ```sh
-git clone https://github.com/Fumaly/harmus
+git clone https://github.com/fumaly/harmus
 cd harmus
-sh install.sh --src "$(pwd)"   # build in place
+sh install.sh --source "$(pwd)"   # needs Rust and Bun
+```
+
+Or build by hand (as described in [AGENTS.md](AGENTS.md)):
+
+```sh
+bun install
+sh scripts/fetch-opentui-native.sh
+cd crates && cargo build
 ```
 
 </details>
@@ -77,40 +94,35 @@ harmus                         # launch the interactive TUI
 harmus ask "summarize this repo"   # or run a one-shot task
 ```
 
-## What's new in 0.9.0
+## What's new in 1.0.0
 
-- **Verification that leaves evidence.** Every verification writes a structured
-  record: the checks, their commands, exit codes, durations, output excerpts,
-  the files they covered, and what was skipped. `harmus evidence` shows it;
-  delivery refuses to treat an unverified tree as done.
-- **Bounded repair.** `harmus verify --repair` reads the failure, finds the
-  files and lines it points at, asks the agent for a root-cause fix, reruns the
-  checks, and stops on repeated failures, a time budget, or exhausted attempts.
-  A diff guard refuses repairs that delete tests or assertions or add skips.
-- **Delivery proposals, not surprise commits.** `harmus deliver` inspects the
-  working tree, checks verification coverage, counts high-severity review
-  findings, and prints a commit proposal. `--commit --yes` commits only the
-  named files, never stages unrelated or pre-existing changes, and never pushes.
-- **Honest project memory.** Entries carry provenance, a verification time,
-  confidence, pinning and expiry. `harmus memory diagnose` reports duplicates,
-  contradictions, stale entries, missing provenance, and credential-shaped
-  text; `memory correct` keeps the id.
-- **Validated, ranked skills.** `skills validate` checks the whole catalog for
-  missing dependencies, cycles, and duplicate names. `skills recommend` ranks
-  what fits a task, `skills usage` reports real use, and proposed skills stay
-  inactive until approved.
-- **Better project intelligence.** Import resolution for JVM, C#, PHP, Ruby and
-  C/C++, comment-aware symbol search, reverse-dependency and related-test
-  impact analysis, partial-index marking, `index --inspect` and `--diagnose`.
-- **An execution trace you can read.** `harmus trace` summarises turns, tool
-  calls, durations, failures, tokens, and verification outcomes from a redacted
-  per-session JSONL trace.
-- **The TUI as an engineering workspace.** `/project`, `/evidence`, `/trace`,
-  `/deliver`, `/skills`, and `/memory` show the state of the work without
-  blocking the prompt.
+The first stable release. Harmus is now something you install, update, and
+trust, not only something you build.
 
-Full details: [v0.9.0 release notes](docs/releases/v0.9.0.md) and
-[v0.9.0 audit](docs/releases/v0.9.0-audit.md).
+- **One release, every channel.** The same verified archive ships as npm
+  packages, a Homebrew formula, a Nix flake, Docker images, and
+  `install.sh`/`install.ps1` archives. Nothing compiles on your machine unless
+  you ask it to, and nothing needs Rust or Bun installed first.
+- **A real update system.** `harmus update --check` tells you what is newer,
+  how this copy was installed, and exactly what will happen. It updates
+  self-managed installs itself (checksum-verified, staged, atomic, with
+  rollback) and hands Homebrew, Nix, Docker, and JavaScript package managers
+  their own commands instead of overwriting files they own.
+- **Updates in the TUI.** `/update` checks, shows release notes, and installs
+  with confirmation, on a worker thread so the interface never freezes.
+  Optional startup checks are cached, timeout-bounded, and never install
+  anything on their own.
+- **Reproducible, verified builds.** Release archives are built per platform,
+  smoke-tested on the platform they target, published with `SHA256SUMS`, a
+  release manifest, and build provenance, and every installer checks the
+  checksum before unpacking.
+- **`harmus doctor` knows how you installed it.** It reports the install
+  source, prefix, update channel, and whether a newer release exists.
+
+Full details: [v1.0.0 release notes](docs/releases/v1.0.0.md) and
+[v1.0.0 audit](docs/releases/v1.0.0-audit.md).
+
+### What was new in 0.9.0
 
 ## What is Harmus?
 
