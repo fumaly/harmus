@@ -76,7 +76,7 @@ jobs:
           bun run build
 
       - name: Version single source of truth
-        run: sh scripts/check-version.sh
+        run: bash scripts/check-version.sh
 
   verify-nix:
     name: verify nix flake
@@ -168,7 +168,7 @@ jobs:
 
       - name: Build archive, npm packages, and manifest
         shell: bash
-        run: sh scripts/build-dist.sh --target "${{ matrix.target }}"
+        run: bash scripts/build-dist.sh --target "${{ matrix.target }}"
 
       - name: Smoke test the build
         shell: bash

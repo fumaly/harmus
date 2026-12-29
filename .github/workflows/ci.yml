@@ -76,7 +76,7 @@ jobs:
           bun run build
 
       - name: Version single source of truth
-        run: sh scripts/check-version.sh
+        run: bash scripts/check-version.sh
 
   distribution:
     name: distribution scripts
@@ -108,7 +108,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Build the linux archive
-        run: sh scripts/build-dist.sh --target linux-x64
+        run: bash scripts/build-dist.sh --target linux-x64
 
       - name: Validate the archive
         run: |
@@ -132,4 +132,4 @@ jobs:
         run: bash scripts/tests/update-self-managed.sh dist/stage-linux-x64/bin/harmus-core
 
       - name: JavaScript package installs
-        run: sh scripts/tests/install-js.sh dist/npm
+        run: bash scripts/tests/install-js.sh dist/npm

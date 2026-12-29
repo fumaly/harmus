@@ -91,9 +91,9 @@ channel ships the artefacts of one CI run, with the same checksums.
 ## Local builds
 
 ```sh
-sh scripts/build-dist.sh                       # host target
-sh scripts/build-dist.sh --target linux-x64
-sh scripts/build-dist.sh --no-archive --no-npm # binaries only
+bash scripts/build-dist.sh                     # host target
+bash scripts/build-dist.sh --target linux-x64
+bash scripts/build-dist.sh --no-archive --no-npm # binaries only
 ```
 
 Output goes to `dist/` (gitignored): `harmus-v<version>-<target>.tar.gz`,
@@ -111,7 +111,7 @@ docker build --build-arg HARMUS_RELEASE_BASE=http://host.docker.internal:8765 .
 
 ## Publishing (authorized release only)
 
-1. `sh scripts/check-version.sh` and the full test suite pass.
+1. `bash scripts/check-version.sh` and the full test suite pass.
 2. Tag `v1.0.0` and push the tag — that starts `release.yml`.
 3. `verify-sources` runs formatting, clippy, Rust and TypeScript tests.
 4. `build` produces archives, npm packages, and manifests per target.
