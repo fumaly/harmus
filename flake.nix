@@ -2,7 +2,9 @@
   description = "Harmus — a terminal coding agent (Rust engine, OpenTUI interface, Bun CLI)";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # 26.05 supports x86_64-darwin and still ships an Intel Bun build.
+    # Unstable dropped both, so the Intel macOS output fails there.
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
   };
 
   outputs =

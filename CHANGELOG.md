@@ -24,6 +24,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The release matrix uses the current GitHub-hosted macOS labels
+  (`macos-15-intel`, `macos-15`); `macos-13` and `macos-14` were retired, so the
+  macOS builds could not be scheduled
+- The Nix flake pins nixpkgs 26.05 and commits `flake.lock`, because
+  `nixos-unstable` dropped `x86_64-darwin` and the Intel Bun build; the release
+  `verify nix flake` job failed when it evaluated that system
+- `nix/package.nix` carries the real OpenTUI fixed-output hashes, builds from
+  the `crates` workspace, and provides `git` for its tests, so
+  `nix build .#default` no longer fails on a hash mismatch, a missing
+  `Cargo.toml`, or a missing `git`
 - CI and the release build export `OPENTUI_LIB_DIR` through `$GITHUB_ENV`, so
   `cli`/`clippy` no longer fail with `OPENTUI_LIB_DIR is not set` when a later
   step compiles the TUI; the release `build` job fetches the library it needs

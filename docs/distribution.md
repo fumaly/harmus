@@ -17,8 +17,8 @@ user run byte-identical binaries.
 | --- | --- | --- |
 | `linux-x64` | `ubuntu-24.04`, inside an `ubuntu:20.04` container (glibc 2.31) | `harmus-v1.0.0-linux-x64.tar.gz` |
 | `linux-arm64` | `ubuntu-24.04-arm`, same container | `harmus-v1.0.0-linux-arm64.tar.gz` |
-| `macos-x64` | `macos-13` | `harmus-v1.0.0-macos-x64.tar.gz` |
-| `macos-arm64` | `macos-14` | `harmus-v1.0.0-macos-arm64.tar.gz` |
+| `macos-x64` | `macos-15-intel` | `harmus-v1.0.0-macos-x64.tar.gz` |
+| `macos-arm64` | `macos-15` | `harmus-v1.0.0-macos-arm64.tar.gz` |
 | `windows-x64` | `windows-2022` | `harmus-v1.0.0-windows-x64.zip` |
 
 Only targets that build *and* pass their own smoke test in the release run are

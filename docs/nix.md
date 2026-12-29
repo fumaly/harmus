@@ -27,6 +27,11 @@ Exposed systems: `x86_64-linux`, `aarch64-linux`, `x86_64-darwin`,
 other system fails evaluation with a clear message instead of silently building
 something unsupported.
 
+The flake pins nixpkgs 26.05 and commits `flake.lock`. 26.05 supports
+`x86_64-darwin` and still ships an Intel Bun build; `nixos-unstable` dropped
+both, so evaluating the Intel macOS output there fails before the package is
+reached.
+
 ## How the package is built
 
 `nix/package.nix` builds Harmus **from source at the commit the flake points
