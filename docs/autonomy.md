@@ -101,8 +101,8 @@ everything, which is why it is an explicit flag rather than a setting.
 | `subagents.maxDelegations` | 2 | Delegations per turn and tasks per run |
 | `subagents.maxParallel` | 2 | Concurrent read-only subagents |
 | `workspaces.maxParallelWrites` | 3 | Concurrent write tasks in isolated worktrees |
-| `agents.<role>.tokenBudget` | — | Tokens per task for one role |
-| `agents.<role>.timeoutSecs` | — | Wall clock per task for one role |
+| `agents.<role>.tokenBudget` | none | Tokens per task for one role |
+| `agents.<role>.timeoutSecs` | none | Wall clock per task for one role |
 | `mcp.servers.<name>.timeoutSecs` | 30 | Per-request timeout for an external tool |
 | `index.maxFiles` | 5000 | Files in the repository index |
 | `memory.maxInjected` | 12 | Memory entries in the prompt |

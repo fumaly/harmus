@@ -1,7 +1,7 @@
 # http-get example plugin
 
-A small plugin that fetches an http(s) URL. It demonstrates the v0.7.0
-permission model:
+A small plugin that fetches an http(s) URL. It demonstrates the permission
+model:
 
 ```ts
 permissions: { filesystem: "none", shell: false, network: true }

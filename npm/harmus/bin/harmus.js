@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Entry point for `npm install -g @fumaly/harmus`.
+ * Entry point for `npm install -g harmus`.
  *
  * The platform binaries live in an optional dependency
- * (`@fumaly/harmus-<os>-<arch>`), which npm, Bun, pnpm, and Yarn install only
+ * (`harmus-<os>-<arch>`), which npm, Bun, pnpm, and Yarn install only
  * on a matching machine. This shim locates that package and starts its
  * launcher, which in turn starts the bundled CLI with the bundled Bun.
  */
@@ -56,7 +56,7 @@ function packageDir(target) {
         let dir = start;
         for (;;) {
             for (const root of [path.join(dir, "node_modules"), path.join(dir, "lib", "node_modules")]) {
-                const candidate = path.join(root, "@fumaly", `harmus-${target}`);
+                const candidate = path.join(root, `harmus-${target}`);
                 if (fs.existsSync(path.join(candidate, "package.json"))) return candidate;
             }
             const parent = path.dirname(dir);
@@ -65,7 +65,7 @@ function packageDir(target) {
         }
     }
     try {
-        return path.dirname(require.resolve(`@fumaly/harmus-${target}/package.json`));
+        return path.dirname(require.resolve(`harmus-${target}/package.json`));
     } catch {
         return null;
     }
@@ -75,8 +75,8 @@ const target = platformTarget();
 const dir = packageDir(target);
 if (!dir) {
     console.error(
-        `harmus: the optional package @fumaly/harmus-${target} is missing.\n` +
-            `  reinstall it: npm install -g @fumaly/harmus-${target}\n` +
+        `harmus: the optional package harmus-${target} is missing.\n` +
+            `  reinstall it: npm install -g harmus-${target}\n` +
             "  optional dependencies must be enabled for this to work (not --no-optional)",
     );
     process.exit(1);

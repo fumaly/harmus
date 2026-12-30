@@ -1,6 +1,6 @@
 # Nix
 
-Harmus ships a flake with `packages`, `apps`, a `devShell`, and a formatter.
+Harmus ships a flake with packages, apps, a dev shell, and a formatter.
 
 ```sh
 nix run github:fumaly/harmus                       # run the TUI
@@ -22,8 +22,8 @@ inputs.harmus.url = "github:fumaly/harmus";
 | `devShells.default` | cargo, rustc, rustfmt, clippy, bun, curl, unzip, jq |
 | `formatter` | `nixfmt-rfc-style` |
 
-Exposed systems: `x86_64-linux`, `aarch64-linux`, `aarch64-darwin`. Each one
-has an OpenTUI native library with a pinned hash; any other system fails
+The flake exposes `x86_64-linux`, `aarch64-linux`, and `aarch64-darwin`. Each
+has an OpenTUI native library with a pinned hash. Any other system fails
 evaluation with a clear message instead of silently building something
 unsupported.
 
@@ -32,13 +32,13 @@ evaluation.
 
 ## How the package is built
 
-`nix/package.nix` builds Harmus **from source at the commit the flake points
-at**, using `rustPlatform.buildRustPackage`:
+`nix/package.nix` builds Harmus from source at the commit the flake points at,
+using `rustPlatform.buildRustPackage`:
 
 - Rust dependencies come from `crates/Cargo.lock` (`cargoLock.lockFile`), so the
   build is reproducible and offline.
 - The OpenTUI native library (`opentui-native` 0.9.18) is a fixed-output
-  derivation, `fetchzip` with a real per-platform SHA-256. `OPENTUI_LIB_DIR`
+  derivation: `fetchzip` with a real per-platform SHA-256. `OPENTUI_LIB_DIR`
   points the Rust build at it, which is how `harmus-tui` links.
 - The CLI bundle is produced during the build with `bun build --target=bun`, and
   the plugin SDK is copied beside it into `$out/lib/harmus/`.
@@ -52,10 +52,10 @@ at**, using `rustPlatform.buildRustPackage`:
 
 Because the package compiles the tagged source, it produces its own binary
 rather than the release archive that npm, Homebrew, and Docker install. The
-version and commit are the same, and the derivation is hash-verified, but the
-artifact is not byte-identical to the archive. That trade is deliberate: a
-source derivation from a fixed input is what Nix can cache and audit, and it
-needs no download of a foreign prebuilt binary.
+version and commit are the same and the derivation is hash-verified, but the
+artifact is not byte-identical to the archive. That is deliberate: a source
+derivation from a fixed input is what Nix can cache and audit, and it needs no
+download of a foreign prebuilt binary.
 
 ```sh
 nix develop github:fumaly/harmus
@@ -86,8 +86,8 @@ Pinned to one release, with no surprise upgrades:
 inputs.harmus.url = "github:fumaly/harmus/v1.0.0";
 ```
 
-`nix flake update` moves the input to the newest tag; the derivation hash
-changes with it, so a rollback is `git checkout` of your lock file.
+`nix flake update` moves the input to the newest tag, and the derivation hash
+changes with it, so a rollback is a `git checkout` of your lock file.
 
 ## Removing
 
@@ -95,14 +95,15 @@ changes with it, so a rollback is `git checkout` of your lock file.
 nix profile remove harmus
 ```
 
-Configuration in `~/.harmus` is not touched by Nix.
+Nix does not touch configuration in `~/.harmus`.
 
 ## NixOS notes
 
-- `programs.git.enable = true;` is expected; Harmus shells out to `git`.
+- `programs.git.enable = true;` is expected, because Harmus shells out to
+  `git`.
 - System-wide install:
   `environment.systemPackages = [ inputs.harmus.packages.${pkgs.system}.default ];`
-- Harmus works headless (`ask`, `verify`, `doctor`) in a systemd unit; the TUI
+- Harmus works headless (`ask`, `verify`, `doctor`) in a systemd unit. The TUI
   needs a terminal.
 - If your machine has no builder for `aarch64-darwin`, use
   `nix build --system aarch64-darwin` with a remote builder, or install the

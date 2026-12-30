@@ -1,19 +1,19 @@
 # Harmus context
 
-This repository is Harmus itself — a terminal coding agent with a Rust core,
+This repository is Harmus itself: a terminal coding agent with a Rust core,
 an OpenTUI interface, and a TypeScript/Bun CLI. This file is the self-build
 guide: it tells Harmus how to build, test, and change its own source.
 
 ## Layout
 
-- `crates/harmus-core/` — Rust engine: agent loop, tools, sessions, context
+- `crates/harmus-core/`: Rust engine: agent loop, tools, sessions, context
   loading, ignore rules, model providers
-- `crates/harmus-tui/` — Rust + OpenTUI interactive interface
-- `packages/harmus/` — TypeScript + Bun CLI: routing, config, plugin runtime,
+- `crates/harmus-tui/`: Rust + OpenTUI interactive interface
+- `packages/harmus/`: TypeScript + Bun CLI: routing, config, plugin runtime,
   model catalog
-- `packages/harmus-plugin-sdk/` — public plugin API
-- `examples/plugins/word-count/` — reference plugin
-- `docs/` — architecture, CLI, context files, models, plugins
+- `packages/harmus-plugin-sdk/`: public plugin API
+- `examples/plugins/word-count/`: reference plugin
+- `docs/`: architecture, CLI, context files, models, plugins
 
 The TypeScript layer talks to the Rust core over JSON-RPC on stdio; the core
 calls back into TypeScript for plugin tools. Change both sides together when
@@ -47,7 +47,7 @@ bun test
 ```
 
 Run the TypeScript type check with `bun run build` (or
-`bun run --filter='@fumaly/harmus' typecheck`).
+`bun run --filter='harmus' typecheck`).
 
 ## Run from source
 

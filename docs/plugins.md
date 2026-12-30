@@ -1,10 +1,10 @@
 # Plugins
 
 Harmus plugins are TypeScript modules that run on Bun and extend the agent
-with **tools the model calls**, **commands you run**, and **hooks that
-observe everything**.
+with tools the model calls, commands you run, and hooks that observe
+events.
 
-The Plugin Development SDK is `@fumaly/harmus-plugin-sdk` — in this
+The Plugin Development SDK is `@fumaly/harmus-plugin-sdk`, in this
 repository at `packages/harmus-plugin-sdk`.
 
 ## A complete plugin
@@ -33,7 +33,7 @@ const wordCount = defineTool({
 export default definePlugin({
 	name: "word-count",
 	version: "0.1.0",
-	description: "Counts text — as a model tool and as a user command.",
+	description: "Counts text as a model tool and as a user command.",
 	tools: [wordCount],
 	commands: [
 		defineCommand({
@@ -51,7 +51,7 @@ export default definePlugin({
 });
 ```
 
-That is `examples/plugins/word-count` in this repo — a real, running
+That is `examples/plugins/word-count` in this repo, a real, running
 plugin, used by the test-suite to verify the entire pipeline.
 
 ## How tools reach the model
@@ -73,9 +73,9 @@ A plugin is a directory with a `package.json` (`main: index.ts`) or a
 plain `index.ts` exporting the plugin as its default export (or `plugin`).
 Harmus looks in:
 
-1. `.harmus/plugins/*` — the project's plugins
-2. `~/.harmus/plugins/*` — your global plugins
-3. `node_modules` — packages carrying the `harmus-plugin` keyword
+1. `.harmus/plugins/*`: the project's plugins
+2. `~/.harmus/plugins/*`: your global plugins
+3. `node_modules`: packages carrying the `harmus-plugin` keyword
    (published plugins, installed with the SDK as a dependency)
 
 ## CLI
@@ -105,7 +105,7 @@ resolves a path and throws when it escapes the workspace or violates the
 plugin's `filesystem` permission. The default permissions are workspace
 filesystem access, no shell, and no network.
 
-Permissions are enforced by the runtime, not just documented:
+Permissions are enforced by the runtime, not only documented:
 
 - `ctx.resolvePath()` refuses `filesystem: "none"` and paths outside the
   workspace.
@@ -213,7 +213,7 @@ type CoreEvent =
 	| { type: "notice"; text: string };
 ```
 
-Use them for logging, dashboards, policy, cost tracking — hook failures
+Use them for logging, dashboards, policy, or cost tracking. Hook failures
 never break the agent loop.
 
 ## Rules and tips
@@ -221,16 +221,16 @@ never break the agent loop.
 - Tool names are global across the session: don't collide with built-ins
   (`read`, `write`, `edit`, `apply_patch`, `bash`, `glob`, `grep`, `ls`,
   `git`, `diagnostics`, `find_symbol`, `project`, `test`, `verify`,
-  `update_plan`) — Harmus
+  `update_plan`). Harmus
   rejects colliding tools at load time.
 - Tool outputs are model-facing text: return compact, structured data.
   Throw and it becomes an error result the model can recover from.
-- Keep `execute` fast — the agent loop waits on it (5-minute timeout).
+- Keep `execute` fast; the agent loop waits on it (5-minute timeout).
 - `inputSchema` is JSON Schema; the model sees it verbatim.
 
 ## Compatibility and versioning
 
-- The SDK is `@fumaly/harmus-plugin-sdk` `0.9.0`. Its public surface is
+- The SDK is `@fumaly/harmus-plugin-sdk` `1.0.0`. Its public surface is
   `definePlugin`, `defineTool`, the permission helpers, and the event and
   context types documented above. Everything else is internal and may change.
 - Plugins declare `permissions` in metadata. They are checked before load and
@@ -244,7 +244,7 @@ never break the agent loop.
   major version: new methods and new event fields are introduced without
   removing existing ones. Event consumers must ignore unknown fields. The
   current protocol still serves v0.8.0 clients.
-- A plugin built against 0.8.0 runs on 0.9.0. `scripts/fetch-opentui-native.sh`
+- A plugin built against 0.8.0 runs on 1.0.0. `scripts/fetch-opentui-native.sh`
   and the bundled core are the only native components; a plugin does not link
   Rust code.
 - Plugin failures are reported per plugin and never stop the agent loop. A

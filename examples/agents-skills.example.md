@@ -1,7 +1,7 @@
 # Example: agents.md / skills.md
 
 `AGENTS.md` and `SKILLS.md` load automatically (case-insensitive match)
-alongside `harmus.md` — the core file carries project rules, these carry
+alongside `harmus.md`. The core file carries project rules; these carry
 role knowledge and reusable procedures.
 
 ---
@@ -10,7 +10,7 @@ role knowledge and reusable procedures.
 
 ## Reviewers
 
-- `@ada` owns `src/domain/ledger` — loop her in on any double-entry changes
+- `@ada` owns `src/domain/ledger`; loop her in on any double-entry changes
 - security review is required for anything under `src/payments/`
 
 ## Working agreements

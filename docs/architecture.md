@@ -1,6 +1,6 @@
 # Architecture
 
-Harmus is deliberately split in three layers with one wire between them.
+Harmus has three layers, connected by one wire.
 
 ```
 ┌─────────────────────────────┐        ┌──────────────────────────────┐
@@ -14,25 +14,25 @@ Harmus is deliberately split in three layers with one wire between them.
              │ JSON-RPC over stdio (one JSON object per line)
              ▼
 ┌───────────────────────────────────────────────────────────────────┐
-│  crates/harmus-core — the engine                                   │
+│  crates/harmus-core - the engine                                   │
 │  agent loop · tools · sessions · context files · ignore · providers │
 └───────────────────────────────────────────────────────────────────┘
 ```
 
 ## Why this split
 
-- **The engine is Rust** (`harmus-core`). The agent loop, planning,
+- The engine is Rust (`harmus-core`). The agent loop, planning,
   context compaction, verification, the built-in tools, Git awareness,
   session persistence, markdown-context loading, `.harmusignore`, and
-  model provider live here — small, fast, and testable without any
-  network.
-- **The interface is OpenTUI** (`harmus-tui`). It links `harmus-core`
+  model provider live here. The engine is small, fast, and testable without
+  any network.
+- The interface is OpenTUI (`harmus-tui`). It links `harmus-core`
   directly as a Rust library and runs agent turns on worker threads. The UI
   thread drains their events without blocking on the session or the provider.
-- **The app layer is TypeScript on Bun** (`packages/harmus`). Everything
-  ergonomic — the CLI, config commands, the model catalog, and the plugin
-  runtime — is where plugin authors live, so it belongs in the language
-  plugins are written in.
+- The app layer is TypeScript on Bun (`packages/harmus`). Everything
+  ergonomic lives here: the CLI, config commands, the model catalog, and the
+  plugin runtime. Plugin authors write TypeScript, so the app layer is
+  TypeScript too.
 
 ## TUI event loop and rendering
 
@@ -74,7 +74,7 @@ discovery and `doctor` can probe the executable.
 The TS CLI spawns `harmus-core rpc` and speaks JSON-RPC 2.0 over stdio,
 one JSON object per line.
 
-**Client → core (requests):**
+Client → core (requests):
 
 | Method | Purpose |
 | --- | --- |
@@ -114,14 +114,14 @@ one JSON object per line.
 | `git.status` / `git.diff` / `git.summary` | read-only repository inspection |
 | `shutdown` | clean exit |
 
-**Core → client (notifications):** `harmus/event` carries the agent
-stream — `turn_start`, `text_delta`, `tool_start`, `tool_end`, `usage`,
+Core → client (notifications): `harmus/event` carries the agent
+stream: `turn_start`, `text_delta`, `tool_start`, `tool_end`, `usage`,
 `turn_end`, `plan`, `compaction`, `verification`, `subagent`, `task`,
 `workflow`, `artifact`, and `notice`. Task events carry `task_started`,
 `task_progress` (turns, tool calls, tokens, elapsed, isolated workspace),
 `task_finished`, `task_blocked`, and `integration` updates.
 
-**Core → client (requests):** when the model calls a *plugin* tool, the
+Core → client (requests): when the model calls a *plugin* tool, the
 core sends a `harmus/externalTool` request with `{name, input}` and blocks
 the loop until the client responds `{output, error}`. That is how a tool
 written in TypeScript on Bun executes inside a Rust agent loop.
@@ -133,7 +133,7 @@ One `session.send` request:
 1. the user message is persisted to `.harmus/sessions/<id>.jsonl`;
 2. the system prompt is assembled (identity, environment, `.harmusignore`
    patterns, every context file with its role, plugin tool list);
-3. the provider streams a response — text deltas are events;
+3. the provider streams a response, and text deltas become events;
 4. tool calls execute sequentially (built-in in Rust, plugin tools via the
    callback above); results return as tool-result blocks;
 5. tool arguments are parsed leniently (code fences, prose around the
@@ -253,7 +253,7 @@ are shared rather than reimplemented.
 `mcp.rs` is an MCP client for stdio servers. A configured server is spawned,
 initialized, and asked for its tools; the tools are offered to the agent loop
 alongside plugin tools and built-ins. The call path is the same one plugins
-use — `tools::ExternalTools` — so there is a single external-tool execution
+use, `tools::ExternalTools`, so there is a single external-tool execution
 architecture, one approval gate, one redaction pass, and one place where
 permissions are enforced. Tool arguments are validated against the advertised
 JSON Schema before a request leaves the process, `allowTools`/`denyTools` are
@@ -320,8 +320,8 @@ guidance, and stream interruptions are distinguished from empty completions.
 
 Finish reasons are normalized into one `truncated` flag: OpenAI-compatible
 `length`/`max_tokens`, Anthropic `max_tokens`, and Gemini `MAX_TOKENS`. The
-agent treats a truncated turn as incomplete — it continues the answer or
-returns an actionable error after repeated truncation — instead of reporting
+agent treats a truncated turn as incomplete. It continues the answer, or
+returns an actionable error after repeated truncation, instead of reporting
 success because bytes arrived.
 
 ## OpenTUI notes
@@ -332,7 +332,7 @@ native renderer. The native library is not vendored in the repo: run
 which downloads the per-platform build from OpenTUI's GitHub release into
 `crates/opentui-native/lib` and exports `OPENTUI_LIB_DIR` for cargo.
 Linking is static by default, so the resulting binary is self-contained.
-The native library includes FFmpeg under LGPL-2.1-or-later — see the
+The native library includes FFmpeg under LGPL-2.1-or-later. See the
 license files shipped inside the downloaded archive; release archives
 include those notices under `licenses/opentui/`.
 
@@ -347,7 +347,7 @@ on glibc 2.39.
 
 ## Sessions
 
-`.harmus/sessions/<timestamp>-<id>.jsonl` — a header record
+`.harmus/sessions/<timestamp>-<id>.jsonl`: a header record
 (`type: session`, model, cwd, product), then append-only records:
 `message`, `usage`, `plan`, `compact`, `meta` (rename), `summary`,
 `task`, and `change` records. Checkpoints live in

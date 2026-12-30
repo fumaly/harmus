@@ -44,9 +44,9 @@ python3 - "$platform_pkg/package.json" "$TARGET" "$VERSION" "$OS" "$CPU" <<'PY'
 import json, sys
 path, target, version, os_name, cpu = sys.argv[1:6]
 pkg = {
-    "name": f"@fumaly/harmus-{target}",
+    "name": f"harmus-{target}",
     "version": version,
-    "description": f"Harmus binaries for {target} (installed by @fumaly/harmus)",
+    "description": f"Harmus binaries for {target} (installed by harmus)",
     "license": "MIT",
     "repository": {"type": "git", "url": "https://github.com/fumaly/harmus.git"},
     "homepage": "https://github.com/fumaly/harmus",
@@ -71,14 +71,14 @@ python3 - "$main_pkg/package.json" "$VERSION" "${NPM_TARGETS:-linux-x64 linux-ar
 import json, sys
 path, version, targets = sys.argv[1], sys.argv[2], sys.argv[3].split()
 pkg = {
-    "name": "@fumaly/harmus",
+    "name": "harmus",
     "version": version,
     "description": "Harmus: a terminal coding agent (Rust engine, OpenTUI interface, Bun CLI)",
     "license": "MIT",
     "type": "commonjs",
     "bin": {"harmus": "bin/harmus.js"},
     "files": ["bin", "README.md", "LICENSE"],
-    "optionalDependencies": {f"@fumaly/harmus-{t}": version for t in targets},
+    "optionalDependencies": {f"harmus-{t}": version for t in targets},
     "engines": {"node": ">=16"},
     "keywords": ["agent", "coding-agent", "cli", "tui", "rust"],
     "repository": {"type": "git", "url": "https://github.com/fumaly/harmus.git"},

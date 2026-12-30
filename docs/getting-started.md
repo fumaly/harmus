@@ -1,36 +1,31 @@
 # Getting started
 
-Five minutes from zero to a running agent.
+This takes about five minutes.
 
 ## 1. Install
 
-**Linux / macOS**
+Linux and macOS:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/fumaly/harmus/main/install.sh | sh
 ```
 
-**Windows (PowerShell)**
+Windows (PowerShell):
 
 ```powershell
-irm https://raw.githubusercontent.com/Fumaly/harmus/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/fumaly/harmus/main/install.ps1 | iex
 ```
 
-The installer:
+The installer downloads the prebuilt archive for your platform, checks its
+SHA-256, and unpacks it into `~/.harmus` (`%LOCALAPPDATA%\Harmus` on Windows).
+It does not install Rust or Bun. If you pass `--source`, it builds from a
+checkout instead and needs both toolchains.
 
-1. installs Bun if missing,
-2. downloads the checksum-verified prebuilt `harmus-core` (and, on Linux and
-   macOS, `harmus-tui`) for your platform when a matching release exists,
-3. otherwise installs the Rust toolchain and performs a locked source build,
-4. puts `harmus` and `harmus-core` (plus `harmus-tui` on Linux/macOS) into
-   `~/.harmus/bin` and adds it to PATH. Windows uses the CLI; its TUI is not
-   part of the prebuilt archive yet.
+The archive contains `harmus`, `harmus-core`, `harmus-tui` on Linux and macOS,
+the bundled CLI, and the Bun runtime the CLI uses. Existing configuration in
+`~/.harmus/config.json` is left alone.
 
-With no tag, the installer resolves the latest published release and checks out
-that tag, so the launcher and prebuilt binaries share one version. Existing
-configuration in `~/.harmus/config.json` is never overwritten.
-
-Building from a local checkout:
+To build from a local checkout:
 
 ```sh
 git clone https://github.com/fumaly/harmus
@@ -39,15 +34,13 @@ cd harmus && sh install.sh --source "$(pwd)"
 
 ## 2. Pick a model
 
-Any provider, local or hosted:
-
 ```sh
 harmus models                          # everything reachable
-export ANTHROPIC_API_KEY=sk-ant-…      # or OPENAI_API_KEY, GEMINI_API_KEY, …
+export ANTHROPIC_API_KEY=sk-ant-...    # or OPENAI_API_KEY, GEMINI_API_KEY, ...
 harmus models --set anthropic/claude-sonnet-4-5-20250929
 ```
 
-Local, no API key:
+For a local model, start the server first:
 
 ```sh
 ollama serve                           # or LM Studio / llama.cpp server
@@ -62,18 +55,16 @@ cd my-project
 harmus init
 ```
 
-Creates:
-
-- `harmus.md` — the context file with your project instructions
-- `.harmus/` — the agent directory (settings, sessions, plugins, skills)
-- `.harmusignore` — paths the search tools skip
+This creates `harmus.md` for project instructions, `.harmus/` for settings,
+sessions, plugins, and skills, and `.harmusignore` for paths the search tools
+should skip.
 
 ## 4. Run
 
 Interactive:
 
 ```sh
-harmus              # the OpenTUI interface
+harmus
 harmus tui --model ollama/llama3.3
 ```
 
@@ -89,28 +80,28 @@ harmus ask "summarize the build" --model openai/gpt-5.1
 ```sh
 harmus review                 # read-only review of the working tree
 harmus review --staged        # review staged changes
-harmus checkpoint             # list files snapshotted before Harmus wrote them
-harmus checkpoint restore     # restore only when no later edits conflict
+harmus checkpoint             # files snapshotted before Harmus wrote them
+harmus checkpoint restore     # restore, unless later edits conflict
 ```
 
-Harmus never resets your Git repository. Checkpoints only cover files the
-agent recorded, and restoration refuses to overwrite files changed after the
-agent wrote them.
+Harmus never resets your Git repository. Checkpoints cover only the files the
+agent recorded, and restoring refuses to overwrite a file that changed after
+the agent wrote it.
 
-## 6. Verify
+## 6. Verify the installation
 
 ```sh
-harmus doctor       # environment report + offline agent-loop self-test
+harmus doctor
 ```
 
-`harmus doctor` runs a full tool-calling loop against the offline mock
-provider, so "all checks passed" means the entire pipeline — model stream,
-tool execution, event flow — works, without spending tokens.
+`harmus doctor` runs the full tool-calling loop against the offline mock
+provider, so a clean result means the model stream, tool execution, and event
+flow all work. It does not spend tokens.
 
 ## What next
 
-- [Context files](context-files.md) — harmus.md, AGENTS.md, skills, agents
-- [Models](models.md) — every provider and how resolution works
-- [Plugins](plugins.md) — the Plugin Development SDK
-- [CLI reference](cli-reference.md) — every command and flag
-- [Architecture](architecture.md) — how the layers fit together
+- [Context files](context-files.md): `harmus.md`, `AGENTS.md`, skills, agents
+- [Models](models.md): providers and model resolution
+- [Plugins](plugins.md): the plugin SDK
+- [CLI reference](cli-reference.md): every command and flag
+- [Architecture](architecture.md): how the layers fit together

@@ -10,28 +10,28 @@
       },
     },
     "packages/harmus": {
-      "name": "@fumaly/harmus",
-      "version": "0.9.0",
+      "name": "harmus",
+      "version": "1.0.0",
       "bin": {
         "harmus": "src/bin.ts",
       },
       "dependencies": {
-        "@fumaly/harmus-plugin-sdk": "workspace:0.9.0",
+        "@fumaly/harmus-plugin-sdk": "workspace:1.0.0",
       },
     },
     "packages/harmus-plugin-sdk": {
       "name": "@fumaly/harmus-plugin-sdk",
-      "version": "0.9.0",
+      "version": "1.0.0",
     },
   },
   "packages": {
-    "@fumaly/harmus": ["@fumaly/harmus@workspace:packages/harmus"],
-
     "@fumaly/harmus-plugin-sdk": ["@fumaly/harmus-plugin-sdk@workspace:packages/harmus-plugin-sdk"],
 
     "@types/node": ["@types/node@26.6.12", "", { "dependencies": { "undici-types": "~8.9.0" } }, "sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg=="],
 
     "bun-types": ["bun-types@1.3.14", "", { "dependencies": { "@types/node": "*" } }, "sha512-4N0ig0fEomHt5R0KCFWjovxow98rIoRwKolrYdCcknNwMekCXRnWEUvgu5soYV8QXtVsrUD8B95MBOZGPvr6KQ=="],
+
+    "harmus": ["harmus@workspace:packages/harmus"],
 
     "typescript": ["typescript@5.9.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw=="],
 

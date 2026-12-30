@@ -65,9 +65,9 @@ if [ -n "$REGISTRY" ]; then
         for pkg in $PACKAGES; do
                 [ -f "$NPM_DIR/$pkg/package.json" ] || continue
                 ( cd "$NPM_DIR/$pkg" && npm publish --registry "$REGISTRY" >"$WORK/publish-$pkg.log" 2>&1 ) ||
-                        { echo "FAIL: could not publish @fumaly/$pkg"; FAILED=1; }
+                        { echo "FAIL: could not publish $pkg"; FAILED=1; }
         done
-        MAIN_SPEC="@fumaly/harmus@$VERSION"
+        MAIN_SPEC="harmus@$VERSION"
         EXTRA_SPEC=""
 else
         mkdir -p "$WORK/pack"
@@ -81,10 +81,10 @@ else
         Darwin-arm64) platform="macos-arm64" ;;
         *) platform="" ;;
         esac
-        MAIN_SPEC="$WORK/pack/fumaly-harmus-$VERSION.tgz"
+        MAIN_SPEC="$WORK/pack/harmus-$VERSION.tgz"
         # With no registry the optional dependency cannot be resolved, so the
         # matching platform package is installed alongside the main one.
-        EXTRA_SPEC="$WORK/pack/fumaly-harmus-${platform}-$VERSION.tgz"
+        EXTRA_SPEC="$WORK/pack/harmus-${platform}-$VERSION.tgz"
         if [ -z "$platform" ]; then
                 echo "skip: no platform package for $(uname -s)/$(uname -m)" >&2
                 exit 0
@@ -123,12 +123,12 @@ if [ -z "$REGISTRY" ]; then
 import json, sys
 path, platform_tarball = sys.argv[1:3]
 pkg = json.load(open(path))
-name = next(iter(pkg.get("optionalDependencies", {})), "@fumaly/harmus-linux-x64")
+name = next(iter(pkg.get("optionalDependencies", {})), "harmus-linux-x64")
 pkg["optionalDependencies"] = {name: f"file:{platform_tarball}"}
 json.dump(pkg, open(path, "w"), indent=2)
 PYEOF
         ( cd "$local_main" && npm pack --pack-destination "$WORK/pack" >/dev/null 2>&1 )
-        LOCAL_MAIN="$WORK/pack/fumaly-harmus-$VERSION.tgz"
+        LOCAL_MAIN="$WORK/pack/harmus-$VERSION.tgz"
 else
         LOCAL_MAIN="$MAIN_SPEC"
 fi

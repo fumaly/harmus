@@ -1,6 +1,6 @@
 # Example: harmus.md
 
-This is what a real `harmus.md` looks like — the context file loaded into
+This is what a real `harmus.md` looks like. It is the context file loaded into
 every Harmus session for this project.
 
 ---
@@ -9,7 +9,7 @@ every Harmus session for this project.
 
 ## Project
 
-`payments-core` — card processing service. TypeScript, strict, Bun.
+`payments-core`, a card processing service. TypeScript, strict, Bun.
 
 ## Commands
 
@@ -27,4 +27,4 @@ every Harmus session for this project.
 ## Landmines
 
 - `src/legacy/` is frozen: do not "modernize" it; ask before touching
-- integration tests are flaky on Mondays — rerun once before investigating
+- integration tests are flaky on Mondays; rerun once before investigating

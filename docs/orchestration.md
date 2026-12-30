@@ -6,10 +6,9 @@ objective; the orchestrator schedules work, enforces budgets, supervises the
 agents, isolates their writes, integrates the result, and reports what
 happened.
 
-This is controlled autonomy. Delegation is disabled by default, write roles
-need a second opt-in, parallel writes need a third, and every approval rule
-that applies to the parent applies to a subagent. A subagent cannot widen its
-own permissions.
+Delegation is off by default. Write roles need a second opt-in, parallel
+writes a third, and every approval rule that applies to the parent applies to
+a subagent. A subagent cannot widen its own permissions.
 
 ## Specialized agents
 
@@ -109,7 +108,7 @@ running agents and cancels the rest of the graph.
 
 ## Agent communication
 
-Agents report structured facts, not just prose. A role is told which kinds it
+Agents report structured facts rather than prose. A role is told which kinds it
 should produce, and each fact is a fenced block in its answer:
 
 ````markdown
@@ -148,7 +147,7 @@ Before a result is accepted the parent checks:
 
 - the agent did not report a blocker;
 - a write task that declared `verification` ran `test`, `verify`, `build`, or
-  a matching `bash` command — a summary alone is not evidence;
+  a matching `bash` command; a summary alone is not evidence;
 - the result is not empty and not a stall (the same tool call repeated);
 - every changed file is inside the task's declared scope;
 - the result did not exceed its step, tool-call, token, or time budget.
@@ -161,19 +160,19 @@ fails and its dependents become blocked. Rejections are listed in the report
 
 A plan is a list of steps. Each step carries:
 
-- `id` — stable identifier (`t1`, `t2`, … by default)
-- `title` and `description` — what to do
-- `agent` — the role that should do it
-- `priority` — scheduling order among ready steps (1 high … 3 low)
-- `files` — files in scope; a write outside them is a scope violation
-- `verification` — checks required before reporting success
+- `id`: stable identifier (`t1`, `t2`, ... by default)
+- `title` and `description`: what to do
+- `agent`: the role that should do it
+- `priority`: scheduling order among ready steps (1 high, 3 low)
+- `files`: files in scope; a write outside them is a scope violation
+- `verification`: checks required before reporting success
 - `status`, `attempts`, `max_attempts`, `note`
-- `deadline_secs` — per-task wall-clock cap
+- `deadline_secs`: per-task wall-clock cap
 - timing fields (`started_at`, `ended_at`) and results
 
 Dependencies form a DAG expressed with task ids (`"depends_on": ["t1"]`,
-`"t1"`, `1`, or `["t1","t2"]`). A step is **ready** when every dependency is
-complete; it is **blocked** when any dependency failed, was cancelled, or is
+`"t1"`, `1`, or `["t1","t2"]`). A step is ready when every dependency is
+complete; it is blocked when any dependency failed, was cancelled, or is
 itself blocked. Cycles and dangling references are rejected, and the plan is
 left untouched when an update is refused.
 
@@ -204,7 +203,7 @@ ones instead of being dropped.
 - Read-only roles share a batch up to `maxParallel`, and only when their
   declared files do not overlap.
 - Write roles run one at a time in the shared tree unless isolated workspaces
-  **and** parallel writes are both enabled (see [workspaces.md](workspaces.md)).
+  and parallel writes are both enabled (see [workspaces.md](workspaces.md)).
 - A run with an interactive approval gate executes its batch serially: the
   approval callback is not shareable across threads, and Harmus never drops a
   gate to gain concurrency.
@@ -229,7 +228,7 @@ recorded in `.harmus/workspaces.json`, artifacts in
 - completed and failed steps keep their results;
 - the number of recovered steps is recorded (`recoveredTasks` over RPC) and
   shown by `harmus tasks`;
-- a workspace left behind by a crash is reopened by task id —
+- a workspace left behind by a crash is reopened by task id, and
   `harmus workspaces` lists it and `harmus workspaces clean` removes stale
   ones.
 
@@ -253,7 +252,7 @@ The parent inspects each task while it runs and at completion:
 Every task reports turns, tool calls, tokens, and elapsed time as
 `task_progress` events. The report carries `metrics` (scheduler time, agent
 time, integration time, task count, batch count, observed parallelism),
-per-task usage, and total usage — no external monitoring service required.
+per-task usage, and total usage. No external monitoring service is required.
 
 ## Model routing
 

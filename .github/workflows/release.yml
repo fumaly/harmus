@@ -215,7 +215,7 @@ jobs:
           - runner: ubuntu-24.04-arm
             container: ubuntu:24.04
             target: linux-arm64
-          - runner: macos-15
+          - runner: macos-latest
             container: ""
             target: macos-arm64
           - runner: windows-2022
@@ -363,9 +363,24 @@ jobs:
           output-file: dist/SBOM.spdx.json
           artifact-name: harmus-sbom
 
+      - name: Resolve release tag
+        id: release
+        run: |
+          set -eu
+          tag="${{ github.ref_name }}"
+          case "$tag" in
+            v*) ;;
+            *) tag="v$(cat VERSION)" ;;
+          esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Write release notes
+        run: python3 scripts/release-notes.py "${{ steps.release.outputs.tag }}" > dist/release-notes.md
+
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.release.outputs.tag }}
           files: |
             dist/harmus-v*.tar.gz
             dist/harmus-v*.zip
@@ -374,8 +389,8 @@ jobs:
             dist/SBOM.spdx.json
           fail_on_unmatched_files: true
           draft: false
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          body_path: docs/releases/v1.0.0.md
+          prerelease: ${{ contains(steps.release.outputs.tag, '-') }}
+          body_path: dist/release-notes.md
 
   npm:
     name: publish npm
@@ -397,6 +412,10 @@ jobs:
           registry-url: https://registry.npmjs.org
 
       - name: Publish platform packages, then the entry point
+        env:
+          # Used for the first publish of a package. Once the packages exist,
+          # npm Trusted Publishing can publish them through OIDC instead.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -eu
           # Every platform package must exist before the main package that
@@ -408,7 +427,7 @@ jobs:
             ( cd "$dir" && npm publish --provenance --access public )
           done
           for dir in collect/dist-*/npm/harmus/; do
-            echo "publishing @fumaly/harmus"
+            echo "publishing harmus"
             ( cd "$dir" && npm publish --provenance --access public )
             break
           done
@@ -454,16 +473,16 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
-            HARMUS_VERSION=${{ github.ref_name }}
+            HARMUS_VERSION=${{ steps.meta.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           provenance: true
           sbom: true
 
       - name: Scan the image for vulnerabilities
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
-          image-ref: ghcr.io/fumaly/harmus:${{ github.ref_name }}
+          image-ref: ghcr.io/fumaly/harmus:${{ steps.meta.outputs.version }}
           format: table
           severity: CRITICAL,HIGH
           exit-code: "1"

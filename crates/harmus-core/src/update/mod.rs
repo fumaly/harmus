@@ -590,11 +590,11 @@ mod tests {
         );
         assert_eq!(
             action_for(InstallSource::Npm, true, true, false).command(),
-            Some("npm install -g @fumaly/harmus@latest")
+            Some("npm install -g harmus@latest")
         );
         assert_eq!(
             action_for(InstallSource::Bun, true, true, false).command(),
-            Some("bun add -g @fumaly/harmus@latest")
+            Some("bun add -g harmus@latest")
         );
         assert_eq!(
             action_for(InstallSource::OfficialInstaller, true, true, false),

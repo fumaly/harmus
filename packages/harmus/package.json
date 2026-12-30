@@ -1,7 +1,7 @@
 {
-	"name": "@fumaly/harmus",
+	"name": "harmus",
 	"version": "1.0.0",
-	"description": "Harmus — a terminal coding agent. Rust core, OpenTUI interface, TypeScript + Bun app layer.",
+	"description": "Harmus, a terminal coding agent. Rust core, OpenTUI interface, TypeScript + Bun app layer.",
 	"type": "module",
 	"bin": {
 		"harmus": "src/bin.ts"
