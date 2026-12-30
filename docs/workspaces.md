@@ -5,7 +5,7 @@ shared checkout, one task at a time. With isolated workspaces, each
 write-capable task gets its own git worktree, and the resulting change is
 integrated explicitly after review and validation.
 
-This is the mechanism that makes concurrent implementation safe.
+Isolation is what makes concurrent writes safe.
 
 ## Isolation modes
 
@@ -53,20 +53,20 @@ write tasks there always run one at a time in the working tree.
 
 ## Workspace lifecycle
 
-1. **Create.** `git worktree add .harmus/worktrees/<task-id>` detached at the
+1. Create. `git worktree add .harmus/worktrees/<task-id>` detached at the
    repository's `HEAD`. The task id is the directory name, and the base commit
    is read back from the worktree. Nothing is written outside `.harmus/`.
-2. **Run.** The agent's tool context is rooted at the worktree. Its session is
+2. Run. The agent's tool context is rooted at the worktree. Its session is
    `None`, so it cannot write to the parent transcript. `HARMUS_TASK_ID` and
    `HARMUS_WORKSPACE` are exported to `bash`, and the agent's file scope is
    the task's declared files.
-3. **Collect.** After the task, Harmus stages everything inside the worktree,
+3. Collect. After the task, Harmus stages everything inside the worktree,
    then diffs against the base commit. The change is a patch plus the list of
    changed paths. Files outside the task's declared scope are reported as
    `out_of_scope` and are not integrated.
-4. **Clean up.** The worktree is removed with `git worktree remove --force`
+4. Clean up. The worktree is removed with `git worktree remove --force`
    and pruned, unless `workspaces.keep` is true or integration needs it.
-5. **Recover.** A crash leaves the worktree behind. Harmus finds workspaces
+5. Recover. A crash leaves the worktree behind. Harmus finds workspaces
    from disk and `git worktree list`, so there is no metadata file to fall out
    of sync: `harmus workspaces` lists what exists, a resumed task with the same
    id reopens its worktree (`open_or_create`) instead of starting over, and
@@ -86,7 +86,7 @@ patch and integrates it. Nothing is applied blindly.
 | --- | --- |
 | The patch is a valid unified diff that applies cleanly to the target | `invalid` |
 | No independent task in the same run changed the same path | `conflict` |
-| The path has no uncommitted user change | `user_change` — the user's content is kept |
+| The path has no uncommitted user change | `user_change`: the user's content is kept |
 | Every path is inside the task's declared scope | `out_of_scope` |
 | The task completed and was not rejected | `skipped` |
 | The applied file is not something the write tools would refuse (for example a device path) | `invalid`, and the patch is rolled back |

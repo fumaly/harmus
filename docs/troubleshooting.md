@@ -6,17 +6,17 @@ prints secret values. Add `--network` to make one real request.
 
 ## The TUI does not start
 
-- **Not a TTY.** `harmus-tui` exits with code 2 when stdin or stdout is not a
+- Not a TTY. `harmus-tui` exits with code 2 when stdin or stdout is not a
   terminal. Run it directly, not through a pipe or a job that captures output.
-- **Missing native library.** From a source checkout run
+- Missing native library. From a source checkout run
   `sh scripts/fetch-opentui-native.sh`, then export the printed
   `OPENTUI_LIB_DIR` (the script does this for the current shell) before
   `cargo build`.
-- **Very small window.** The footer collapses as height shrinks and wrapping
+- Very small window. The footer collapses as height shrinks and wrapping
   falls back to one cell, so the prompt stays usable. If a terminal emulator
   reports a size of zero during startup, resize it once; the layout is
   recomputed on the resize event.
-- **Windows.** The interactive TUI is built from source on Unix hosts. Use
+- Windows. The interactive TUI is built from source on Unix hosts. Use
   `harmus ask` and `harmus review` on Windows.
 
 ## The model stops mid-answer
@@ -44,15 +44,15 @@ problem, include the message with any key-shaped text removed.
 
 `harmus plugins validate <name>` prints the reason. Common cases:
 
-- **Undeclared capability.** The entry module calls `fetch`, imports
+- Undeclared capability. The entry module calls `fetch`, imports
   `node:child_process`, or writes files without `network: true`,
   `shell: true`, or a filesystem permission. Declare it, or remove the call.
   `ctx.fetch` also rejects non-http(s) URLs such as `file://`.
-- **Duplicate tool name.** Plugin tool names must not collide with built-ins
+- Duplicate tool name. Plugin tool names must not collide with built-ins
   or another loaded plugin.
-- **Bad metadata.** `name`, semver `version`, and `apiVersion: "1"` are
+- Bad metadata. `name`, semver `version`, and `apiVersion: "1"` are
   required.
-- **Disabled.** `harmus plugins enable <name>` removes it from
+- Disabled. `harmus plugins enable <name>` removes it from
   `.harmus/plugins.json`.
 
 A plugin that throws at runtime is reported as a failed tool result; it does
@@ -62,9 +62,9 @@ guidance.
 ## A path is refused
 
 Tools resolve and canonicalize paths against the workspace. A path that
-escapes it — including through a symlink, or through a dangling symlink whose
-target does not exist yet — is refused with an error naming the boundary. Move
-the file inside the workspace, or set `workspace.allowOutside` deliberately.
+escapes it, including through a symlink or a dangling symlink whose target
+does not exist yet, is refused with an error naming the boundary. Move
+the file inside the workspace, or set `workspace.allowOutside` when you mean to.
 
 `.harmusignore` and `.gitignore` hide files from `glob`, `grep`, `ls`, and
 automatic context loading. They do not block an explicit `read`, `edit`, or

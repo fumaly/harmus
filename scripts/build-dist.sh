@@ -9,8 +9,8 @@
 #   harmus-v<VERSION>-<target>.tar.gz.sha256
 #   SHA256SUMS                            all checksums produced so far
 #   stage-<target>/                       the archive contents, before packing
-#   npm/harmus/                           @fumaly/harmus            (once per version)
-#   npm/harmus-<target>/                  @fumaly/harmus-<target>   (platform binaries)
+#   npm/harmus/                           harmus            (once per version)
+#   npm/harmus-<target>/                  harmus-<target>   (platform binaries)
 #   manifest-<target>.json                the release manifest entry
 #
 # The archive layout is fixed:

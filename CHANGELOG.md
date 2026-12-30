@@ -6,18 +6,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- The npm package is published as `harmus` instead of `@fumaly/harmus`. The
+  platform packages follow the same name: `harmus-linux-x64`,
+  `harmus-linux-arm64`, `harmus-macos-arm64`, and `harmus-windows-x64`. The
+  scoped name could not be published because the `@fumaly` scope is not
+  available on the registry.
+- The release workflow builds and verifies macOS on `macos-latest`.
+- GitHub release notes are generated from this changelog at release time. The
+  workflow no longer reuses a fixed file written for 1.0.0.
+- A manual release run takes its tag from `VERSION` when it is not running on a
+  tag. The release notes and the published tag therefore use the same version.
+- The generated release audits and per-version release note files under
+  `docs/releases/` are gone. Release notes live in this changelog.
+- The README, contributor guide, security policy, and `docs/` guides are
+  rewritten to describe the current product instead of the extraction history.
+- npm publishing uses the `NPM_TOKEN` secret when it is set. After the packages
+  exist, npm Trusted Publishing can publish them through OIDC without a token.
+
 ### Added
 
-- `.github/workflows/ci.yml`: format, lint, both test suites, version
-  consistency, an archive build, an installer upgrade, the self-managed updater
-  suite, and the JavaScript package installs run on every change to `main`
+- `.github/workflows/ci.yml` runs formatting, linting, both test suites, the
+  version check, an archive build, an installer upgrade, the self-managed
+  updater suite, and the JavaScript package installs on every change to `main`.
 - The updater suite covers Homebrew and Nix installations: both must report how
-  their owner updates Harmus and must leave the tree byte-identical
+  their owner updates Harmus and must leave the tree byte-identical.
 
 ### Removed
 
-- The `macos-x64` release target and its `@fumaly/harmus-macos-x64` npm package.
-  Intel macOS is no longer a supported prebuilt platform; the release matrix,
+- The `macos-x64` release target and its `harmus-macos-x64` npm package. Intel
+  macOS is no longer a supported prebuilt platform. The release matrix,
   installer detection, npm shim, updater target map, and Nix `x86_64-darwin`
   output were removed with it. Intel Mac users can build from source.
 - The Homebrew formula, its generation script, and its documentation from this
@@ -28,60 +47,65 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Release workflow: the Docker image scan uses
+  `aquasecurity/trivy-action@v0.36.0`. The previous reference, `@0.28.0`, does
+  not exist, so the publish job failed before it started.
+- The Docker publish step passes the version without the `v` prefix and scans
+  the image tag that was actually pushed. It previously built
+  `harmus-vv1.0.0-...` and scanned `:v1.0.0`, neither of which exists.
 - Release assembly invokes `release-manifest.py` on the current `dist`
   directory after changing into it, so publishing no longer fails with
-  `no such directory: dist`
-
-- Project root detection no longer treats the global `~/.harmus` directory as
-  a project marker, and the ignore walker strips Windows verbatim prefixes, so
+  `no such directory: dist`.
+- Project root detection no longer treats the global `~/.harmus` directory as a
+  project marker, and the ignore walker strips Windows verbatim prefixes, so
   `repo.index` indexes the working project instead of the home directory on
-  Windows
-
-- Release archives are written by portable Python tar/zip writers, and the
-  archive verifier falls back to Python for checksums and zip extraction;
+  Windows.
+- Release archives are written by portable Python tar and zip writers, and the
+  archive verifier falls back to Python for checksums and zip extraction.
   macOS BSD tar (`--sort=name`) and Windows runners without `zip` no longer
-  fail the build
-- The release matrix uses the current GitHub-hosted macOS label (`macos-15`);
-  `macos-13` and `macos-14` were retired, so the macOS build could not be
-  scheduled
+  fail the build.
+- The release matrix uses the current GitHub-hosted macOS label. `macos-13` and
+  `macos-14` were retired, so the macOS build could not be scheduled.
 - The Nix flake pins nixpkgs 26.05 and commits `flake.lock` for reproducible
-  evaluation; the release `verify nix flake` job no longer evaluates the
-  unsupported `x86_64-darwin` system
+  evaluation. The release `verify nix flake` job no longer evaluates the
+  unsupported `x86_64-darwin` system.
 - `nix/package.nix` carries the real OpenTUI fixed-output hashes, builds from
   the `crates` workspace, and provides `git` for its tests, so
   `nix build .#default` no longer fails on a hash mismatch, a missing
-  `Cargo.toml`, or a missing `git`
+  `Cargo.toml`, or a missing `git`.
 - CI and the release build export `OPENTUI_LIB_DIR` through `$GITHUB_ENV`, so
-  `cli`/`clippy` no longer fail with `OPENTUI_LIB_DIR is not set` when a later
-  step compiles the TUI; the release `build` job fetches the library it needs
+  `cli` and `clippy` no longer fail with `OPENTUI_LIB_DIR is not set` when a
+  later step compiles the TUI. The release `build` job fetches the library it
+  needs.
 - `scripts/build-dist.sh` fetches the OpenTUI native library when
-  `OPENTUI_LIB_DIR` is unset, instead of failing inside `opentui-sys`
+  `OPENTUI_LIB_DIR` is unset, instead of failing inside `opentui-sys`.
 - `scripts/build-dist.sh` honours `CARGO_TARGET_DIR`, so a build that pins its
   own output directory (a release container, a Nix build) no longer packages
-  host binaries into the archive
+  host binaries into the archive.
 - `Dockerfile` takes `HARMUS_RELEASE_BASE`, the name the installer and the
-  documentation already used
+  documentation already used.
 
 ## [1.0.0] - 2026-12-29
 
-The first stable public release: one verified build distributed through npm,
-Bun, pnpm, Yarn, Homebrew, Docker, Nix, and the official installers, plus an
-update system that respects whoever installed Harmus.
+First stable release. It ships one verified archive per platform and installs
+it through the official installers, npm, Bun, pnpm, Yarn, Homebrew, Docker, and
+Nix. The update engine knows which channel owns the installation and never
+replaces a package manager's files.
 
 ### Added
 
 - `harmus-launcher` (`crates/harmus-launcher`): the `harmus` entry point. It
   finds the CLI bundle and the Bun runtime that ship beside it, so an installed
   Harmus needs no toolchain on the host, then hands over the process
-- Universal release archive (`scripts/build-dist.sh`) with a fixed layout —
+- Universal release archive (`scripts/build-dist.sh`) with a fixed layout:
   `bin/harmus`, `bin/harmus-core`, `bin/harmus-tui`, `lib/harmus.js`,
   `lib/bun`, `lib/sdk`, `share/completions`, `share/licenses`, `VERSION`,
-  `harmus-manifest.json` — built per platform and named
+  and `harmus-manifest.json`. It is built per platform and named
   `harmus-v<version>-<target>.tar.gz` (`.zip` on Windows)
-- npm distribution: `@fumaly/harmus` with per-platform optional dependencies
-  (`@fumaly/harmus-linux-x64`, `-linux-arm64`, `-macos-x64`, `-macos-arm64`,
-  `-windows-x64`) and a shim that resolves the right one under npm, Bun, pnpm,
-  and Yarn, including global installs behind a symlinked bin
+- npm distribution: `harmus` with per-platform optional dependencies
+  (`harmus-linux-x64`, `harmus-linux-arm64`, `harmus-macos-arm64`,
+  `harmus-windows-x64`) and a shim that resolves the right one under npm, Bun,
+  pnpm, and Yarn, including global installs behind a symlinked bin
 - Docker image (`ghcr.io/fumaly/harmus`) built from the same verified archive,
   non-root, multi-architecture, with `docker-compose.yaml`
 - Homebrew support through the separate
@@ -113,8 +137,7 @@ update system that respects whoever installed Harmus.
   checksum, staged version, swap, rollback, checksum mismatch) and
   `scripts/tests/install-js.sh` (npm, Bun, pnpm, Yarn global installs)
 - Documentation: `docs/installation.md`, `docs/updates.md`,
-  `docs/distribution.md`, `docs/docker.md`, `docs/nix.md`,
-  `docs/releases/v1.0.0.md`, and `docs/releases/v1.0.0-audit.md`
+  `docs/distribution.md`, `docs/docker.md`, and `docs/nix.md`
 
 ### Changed
 
@@ -137,9 +160,7 @@ update system that respects whoever installed Harmus.
 
 Verified engineering loop: durable verification evidence, bounded repair,
 delivery proposals, memory and skill quality controls, and an inspectable
-execution trace. See [docs/releases/v0.9.0.md](docs/releases/v0.9.0.md) for
-testing evidence and [docs/releases/v0.9.0-audit.md](docs/releases/v0.9.0-audit.md)
-for the baseline audit.
+execution trace.
 
 ### Added
 
@@ -196,9 +217,7 @@ for the baseline audit.
 ## [0.8.0] - 2026-12-26
 
 Multi-agent orchestration, isolated parallel execution, and external tools.
-See [docs/releases/v0.8.0.md](docs/releases/v0.8.0.md) for testing evidence and
-[docs/releases/v0.8.0-audit.md](docs/releases/v0.8.0-audit.md) for the baseline
-audit.
+
 
 ### Added
 
@@ -261,8 +280,7 @@ audit.
   `task_progress` / `task_blocked` / `integration` task events
 - `mock/write` provider for offline end-to-end runs of the write path
 - [docs/workspaces.md](docs/workspaces.md), [docs/mcp.md](docs/mcp.md),
-  [docs/releases/v0.8.0.md](docs/releases/v0.8.0.md), and
-  [docs/releases/v0.8.0-audit.md](docs/releases/v0.8.0-audit.md)
+  and the `CHANGELOG.md` entries for 0.8.0
 
 ### Changed
 
@@ -363,7 +381,7 @@ audit.
 - `security::contains_path` for canonicalized workspace containment, with
   regression tests for symlink and dangling-symlink escapes
 - [docs/troubleshooting.md](docs/troubleshooting.md) and
-  [docs/releases/v0.7.0-audit.md](docs/releases/v0.7.0-audit.md)
+
 
 ### Changed
 
@@ -553,7 +571,7 @@ audit.
   longer count as extra Esc presses
 - Provider failures render as one `✗` block with indented recovery text instead
   of a stray empty `✗` line
-- Tool entries no longer repeat the tool name in the label (`bash bash — ...`)
+- Tool entries no longer repeat the tool name in the label (`bash bash: ...`)
 - The approval notice ends the model message instead of appearing behind it
 - Search hits are recomputed after output expansion and terminal resizes, so
   the current match stays visible; repeated `/find` commands keep the
@@ -650,7 +668,7 @@ audit.
 
 ### Added
 
-**Autonomous execution**
+Autonomous execution
 - Task workspaces: each turn opens a task record with status, affected
   files, timestamps, and persistence in the session transcript
 - `task.begin`, `task.end`, and `task.list` JSON-RPC methods
@@ -666,14 +684,14 @@ audit.
 - Automatic verification failures are fed back to the model for repair
   before completion is reported
 
-**Repository intelligence**
+Repository intelligence
 - `harmus map` repository overview: languages, frameworks, build systems,
   package managers, entry points, test roots, config files, dependencies
 - Local import dependency graph and impact analysis (dependents and
   relevant tests) used by review and planning
 - `repo.map`, `repo.dependencies`, and `repo.impact` JSON-RPC methods
 
-**Review and change management**
+Review and change management
 - `harmus review [--staged] [--focus text] [paths...]` reviews changes
   without modifying files
 - Deterministic findings plus one model review pass; provider failures are
@@ -685,14 +703,14 @@ audit.
 - `harmus checkpoint [list|restore] [--session id] [--force]`
 - Checkpoints can be disabled with `checkpoints: false`
 
-**TUI**
+TUI
 - `/diff [path]` terminal diff viewer with added/removed coloring
 - `/review` review panel with severity coloring
 - `/checkpoint [restore]` inspection and safe restoration
 - Subagent, compaction, verification, and final-report notices
 - Existing plan display stays synchronized through `update_plan` events
 
-**Providers and routing**
+Providers and routing
 - Model capability detection (`tools`, `streaming`, `structuredOutput`,
   `vision`, context window) exposed through `model.info`,
   `model.resolve`, `config.get`, and `doctor`
@@ -701,14 +719,14 @@ audit.
 - Routing is used for planning, implementation, review, and
   summarization without requiring multiple models
 
-**Experimental subagents**
+Experimental subagents
 - `delegate` tool with research, review, and implementation roles
 - Explicit task descriptions, role-limited tools, step limits,
   delegation limits, cancellation, and structured outcomes
 - Disabled by default; implementation delegation requires an extra opt-in
 - Subagents cannot delegate again and cannot bypass approval rules
 
-**Installation and diagnostics**
+Installation and diagnostics
 - Release workflow building Linux x86_64/ARM64, macOS x86_64/ARM64, and
   Windows x86_64 archives with SHA-256 checksums
 - Installers prefer verified prebuilt binaries and fall back to a locked
@@ -735,14 +753,14 @@ audit.
 
 ### Added
 
-**Planning and execution**
+Planning and execution
 - `harmus plan <goal>` and `--plan` / `--plan-only` produce a structured,
   revisable plan without offering tools
 - `update_plan` lets the model mark steps completed, pending, or failed
 - Repeated identical tool calls and turn caps stop runaway loops
 - Cancellation propagates to the agent loop and to running shell commands
 
-**Verification**
+Verification
 - Project detection for Rust, Node/Bun, Python, Go, Make, and custom
   `verify` settings
 - Automatic verification after file changes runs project checks and tests,
@@ -750,14 +768,14 @@ audit.
 - Structured `VerificationReport` distinguishes verified changes from
   unverified or failed ones; the CLI never reports success for failed checks
 
-**Context**
+Context
 - Automatic compaction with model-generated summaries and a deterministic
   extractive fallback
 - Preserves the system prompt, task summary, and recent messages; keeps
   tool results and file paths in the summary
 - Per-model context-window budgets and token estimates
 
-**Tools**
+Tools
 - `apply_patch` for structured multi-file patches with atomic writes and
   Git-conflict protection
 - `git` for read-only status, diff, log, branches, and show
@@ -768,26 +786,26 @@ audit.
   binary detection, large-file limits, atomic writes, consistent ignore
   rules, and workspace enforcement
 
-**Git awareness**
+Git awareness
 - Repository detection, before/after snapshots, diffs, dirty-file tracking,
   and summaries
 - Refuses to overwrite files with pre-existing uncommitted changes unless
   they were read in the session or `force` is set
 - Session transcripts are excluded from Git summaries
 
-**Sessions**
+Sessions
 - `sessions list`, `show`, `search`, `resume`, `rename`, `delete`, and
   `stats`
 - Persistent task summaries, plans, usage, verification state, and change
   records in JSONL
 - Session resume through the CLI and JSON-RPC
 
-**TUI**
+TUI
 - Markdown rendering, code highlighting, collapsible tool output, streaming
   status, model/context/token indicators, input history, multiline input,
   and terminal resizing
 
-**Providers**
+Providers
 - Exponential-backoff retries, rate-limit detection, request timeouts, and
   clearer errors
 - Malformed and fenced tool arguments are repaired or reported instead of
@@ -795,13 +813,13 @@ audit.
 - Provider connection testing and model capability checks
 - OpenRouter-compatible streaming and usage handling
 
-**Plugins**
+Plugins
 - Metadata and semver validation, API-version checks, permission
   declarations, configuration, and workspace-safe path resolution
 - `plugins list`, `info`, `enable`, `disable`, `validate`, and `config`
 - Invalid plugins are reported and never loaded
 
-**Security**
+Security
 - Workspace-confined filesystem tools and plugin path resolution
 - Configurable shell approval, destructive-command detection, and
   command timeouts
@@ -830,7 +848,7 @@ Initial release.
 
 ### Added
 
-**Core engine (Rust)**
+Core engine (Rust)
 - Agent loop with tool calling
 - Built-in tools: `read`, `write`, `edit`, `bash`, `glob`, `grep`, `ls`
 - Session persistence as JSONL transcripts in `.harmus/sessions/`
@@ -838,7 +856,7 @@ Initial release.
 - Global context via `~/.harmus/harmus.md` and parent-directory context, deduplicated
 - `.harmusignore` support (gitignore syntax) applied alongside `.gitignore` to `glob`, `grep`, and `ls`
 
-**Models**
+Models
 - API providers: Anthropic, OpenAI, Google Gemini, OpenRouter, Groq, DeepSeek, Mistral, xAI, Together, Fireworks
 - Custom OpenAI-compatible endpoints via `providers.<name>.baseUrl`
 - Local runtimes: Ollama, LM Studio, llama.cpp, auto-detected on default ports (or `OLLAMA_HOST`)
@@ -846,26 +864,26 @@ Initial release.
 - Model resolution order: flag, `HARMUS_MODEL`, project settings, global config, auto-detect
 - Offline `mock/echo` model for testing
 
-**Interface**
+Interface
 - Interactive terminal UI built on OpenTUI
 - Live model switching with `harmus tui --model <id>`
 
-**CLI (TypeScript + Bun)**
+CLI (TypeScript + Bun)
 - Commands: `tui`, `ask` / `run`, `models`, `init`, `context`, `sessions`, `plugins`, `config`, `doctor`, `version`
 - Project and global configuration in `.harmus/settings.json` and `~/.harmus/config.json`
 - JSON-RPC protocol over stdio between the TypeScript layer and the Rust core
 
-**Plugins**
+Plugins
 - Plugin runtime on Bun supporting tools, commands, and hooks
 - Plugin Development SDK (`@fumaly/harmus-plugin-sdk`) with `definePlugin` and `defineTool`
 - `harmus plugins create` scaffolding
 - Example plugin: `examples/plugins/word-count`
 
-**Distribution**
+Distribution
 - `install.sh` (Linux, macOS) and `install.ps1` (Windows) installers that set up Bun and Rust if missing
 - Binaries installed to `~/.harmus/bin`: `harmus`, `harmus-core`, `harmus-tui`
 
-**Documentation**
+Documentation
 - README, architecture, models, context files, plugins, and CLI reference guides
 - `SECURITY.md`, `CONTRIBUTING.md`, and `AGENTS.md`
 

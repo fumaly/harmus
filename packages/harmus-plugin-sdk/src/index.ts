@@ -1,5 +1,5 @@
 /**
- * @fumaly/harmus-plugin-sdk — the Plugin Development SDK for Harmus.
+ * @fumaly/harmus-plugin-sdk: the Plugin Development SDK for Harmus.
  *
  * Write Harmus plugins in TypeScript, run them on Bun. A plugin is a module
  * whose default export (or `plugin` export) is a `HarmusPlugin` object:

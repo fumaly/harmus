@@ -94,10 +94,10 @@ impl InstallSource {
     /// The owning package manager's upgrade command, when it has one.
     pub fn upgrade_command(self) -> Option<Vec<String>> {
         let words: &[&str] = match self {
-            InstallSource::Npm => &["npm", "install", "-g", "@fumaly/harmus@latest"],
-            InstallSource::Bun => &["bun", "add", "-g", "@fumaly/harmus@latest"],
-            InstallSource::Pnpm => &["pnpm", "add", "-g", "@fumaly/harmus@latest"],
-            InstallSource::Yarn => &["yarn", "global", "add", "@fumaly/harmus@latest"],
+            InstallSource::Npm => &["npm", "install", "-g", "harmus@latest"],
+            InstallSource::Bun => &["bun", "add", "-g", "harmus@latest"],
+            InstallSource::Pnpm => &["pnpm", "add", "-g", "harmus@latest"],
+            InstallSource::Yarn => &["yarn", "global", "add", "harmus@latest"],
             InstallSource::Homebrew => &["brew", "upgrade", "harmus"],
             InstallSource::Docker => &["docker", "pull", "ghcr.io/fumaly/harmus:latest"],
             _ => return None,
@@ -422,19 +422,19 @@ mod tests {
     #[test]
     fn package_manager_paths_are_identified() {
         assert_eq!(
-            js_package_manager("/Users/x/.bun/install/global/node_modules/@fumaly/harmus/bin"),
+            js_package_manager("/Users/x/.bun/install/global/node_modules/harmus/bin"),
             InstallSource::Bun
         );
         assert_eq!(
-            js_package_manager("/home/x/.local/share/pnpm/global/5/node_modules/@fumaly/harmus"),
+            js_package_manager("/home/x/.local/share/pnpm/global/5/node_modules/harmus"),
             InstallSource::Pnpm
         );
         assert_eq!(
-            js_package_manager("/usr/local/share/.config/yarn/global/node_modules/@fumaly/harmus"),
+            js_package_manager("/usr/local/share/.config/yarn/global/node_modules/harmus"),
             InstallSource::Yarn
         );
         assert_eq!(
-            js_package_manager("/usr/local/lib/node_modules/@fumaly/harmus/bin"),
+            js_package_manager("/usr/local/lib/node_modules/harmus/bin"),
             InstallSource::Npm
         );
     }
@@ -453,7 +453,7 @@ mod tests {
     fn upgrade_commands_match_the_owner() {
         assert_eq!(
             InstallSource::Npm.upgrade_command().unwrap().join(" "),
-            "npm install -g @fumaly/harmus@latest"
+            "npm install -g harmus@latest"
         );
         assert_eq!(
             InstallSource::Homebrew.upgrade_command().unwrap().join(" "),

@@ -1,6 +1,6 @@
 # CLI reference
 
-`harmus` — TypeScript on Bun. The engine it drives is the Rust
+`harmus` is TypeScript on Bun. The engine it drives is the Rust
 `harmus-core` (also a standalone CLI, see below).
 
 ```
@@ -121,7 +121,7 @@ its status code, the diffstat, whether verification covers those files, and the
 high-severity review findings. It builds a deterministic commit message (summary,
 files, verification result) and never invents a claim.
 
-The gate is deliberately conservative: it exits 1 when the tree is not ready,
+The gate is conservative: it exits 1 when the tree is not ready,
 refuses to commit unverified changes, never stages a file that was not named,
 reports already-staged files instead of folding them in silently, and never
 pushes, tags, or publishes. Pre-existing user edits are left alone.
@@ -336,8 +336,8 @@ harmus models local                  # local runtimes only
 
 Files, in merge order (later wins):
 
-1. `~/.harmus/config.json` — global
-2. `.harmus/settings.json` — project
+1. `~/.harmus/config.json` (global)
+2. `.harmus/settings.json` (project)
 3. env: `HARMUS_MODEL`, `HARMUS_PROVIDER`, `HARMUS_MAX_TURNS`,
    `HARMUS_BIN_DIR`, `HARMUS_REPO_DIR`, `HARMUS_HOME`, and
    `HARMUS_<PROVIDER>_API_KEY` aliases
@@ -417,7 +417,7 @@ harmus-core doctor
 harmus-core version
 ```
 
-`harmus-core ask --json` emits JSONL events — handy for scripting and
+`harmus-core ask --json` emits JSONL events, handy for scripting and
 testing the engine without the TS layer.
 
 ## harmus-tui (the OpenTUI interface, standalone)

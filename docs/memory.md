@@ -37,10 +37,10 @@ diff-friendly and survives manual edits.
 
 ## What is refused
 
-- **Credentials.** Text that matches a key, token, or password pattern is
+- Credentials. Text that matches a key, token, or password pattern is
   rejected. Record where the secret lives instead of the secret.
-- **Merge conflict markers.**
-- **Oversized entries.** Keep the detail in a file and store a pointer.
+- Merge conflict markers.
+- Oversized entries. Keep the detail in a file and store a pointer.
 
 ## Duplicate handling
 

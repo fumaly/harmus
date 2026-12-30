@@ -1,11 +1,11 @@
 # Context files
 
-Harmus loads project knowledge from markdown files automatically —
+Harmus loads project knowledge from Markdown files automatically. It reads
 `harmus.md` first, then every other well-known `.md`.
 
 ## harmus.md
 
-The Harmus context file — what `CLAUDE.md` is to Claude, what `AGENTS.md`
+The Harmus context file. It is what `CLAUDE.md` is to Claude and what `AGENTS.md`
 has become across tools. Put project instructions in it:
 
 ```markdown
@@ -37,7 +37,7 @@ Order matters: later entries are more specific to the working directory.
 
 Deduplication is by canonical path, so a parent's `harmus.md` is loaded
 once even when you're three directories deep. Every loaded file is
-injected into the system prompt under a header with its path and role —
+injected into the system prompt under a header with its path and role:
 the model can cite where each instruction came from.
 
 Inspect exactly what loads:
@@ -53,9 +53,9 @@ token cost, plus the total against the active model's context window when it
 is known. Files that looked like context but were not loaded are listed with
 a reason:
 
-- `ignored by .harmusignore` — the user excluded it
-- `empty` — the file has no non-whitespace content
-- `cannot read: …` — permissions or encoding prevented loading
+- `ignored by .harmusignore`: the user excluded it
+- `empty`: the file has no non-whitespace content
+- `cannot read: ...`: permissions or encoding prevented loading
 
 `.harmusignore` is now applied to context loading as well as to the discovery
 tools. A file you ignore is never injected into the system prompt, and the
@@ -71,7 +71,7 @@ silently truncate a file to fit.
 
 - `harmus.override.md` beats `harmus.md` in the same directory.
 - A `harmus.local.md` is for you, not the team (add it to `.gitignore`).
-- No inheritance across siblings — only from ancestors to cwd.
+- There is no inheritance across siblings, only from ancestors to cwd.
 
 ## .harmusignore
 
@@ -91,7 +91,7 @@ target/
 secrets/
 ```
 
-Explicit `read`/`edit`/`write` calls are not blocked — the file is
+Explicit `read`/`edit`/`write` calls are not blocked. The file is
 worked in when the user (or task) names it directly; discovery is what
 the ignore rules govern.
 
@@ -114,4 +114,4 @@ duplicating the same instructions twice in the prompt.
 
 Context files load at session creation (`harmus tui`, `harmus ask`, or
 `harmus-core ask`). Editing `harmus.md` mid-session affects the *next*
-session — start a fresh one to pick it up immediately.
+session. Start a fresh one to pick it up immediately.

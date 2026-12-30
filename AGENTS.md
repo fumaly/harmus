@@ -12,6 +12,9 @@ Harmus is a terminal coding agent with three layers:
 
 The TypeScript layer talks to the Rust core over JSON-RPC on stdio. The core calls back into TypeScript for plugin tools. See [docs/architecture.md](docs/architecture.md).
 
+The npm package is `harmus` (platform packages `harmus-<target>`). The plugin
+SDK keeps its scoped name, `@fumaly/harmus-plugin-sdk`.
+
 ## Setup
 
 ```sh
@@ -45,7 +48,7 @@ Use `--model mock/echo` for offline testing. Never require a real API key or net
 
 ## Code conventions
 
-**Rust**
+### Rust
 
 - Return `Result` rather than panicking in library code
 - Keep provider-specific logic inside the provider modules, not in tools or the agent loop
@@ -55,14 +58,14 @@ Use `--model mock/echo` for offline testing. Never require a real API key or net
 - Keep the TUI event loop non-blocking. Workers send `UiMsg` over the channel;
   the UI thread drains it, coalesces deltas, and redraws only dirty state
 
-**Scripts**
+### Scripts
 
 - Invoke `scripts/*.sh` that declare a bash shebang with `bash`, not `sh`:
   CI's `/bin/sh` is dash and rejects `set -o pipefail`
 - `opentui-sys` panics unless `OPENTUI_LIB_DIR` is exported; in CI publish it
   with `echo "OPENTUI_LIB_DIR=$OPENTUI_LIB_DIR" >> "$GITHUB_ENV"`
 
-**TypeScript**
+### TypeScript
 
 - Strict typing; avoid `any`
 - Keep the plugin SDK's public API small and stable
@@ -70,13 +73,13 @@ Use `--model mock/echo` for offline testing. Never require a real API key or net
 
 ## Boundaries
 
-**Do**
+### Do
 
 - Keep changes small and focused on the task
 - Follow existing patterns in the surrounding code
 - Ask before making large refactors or changing the JSON-RPC protocol
 
-**Do not**
+### Do not
 
 - Commit secrets, API keys, `.harmus/sessions/`, or `harmus.local.md`
 - Edit generated or fetched artifacts (for example the OpenTUI native library under `crates/opentui-native/`)
@@ -103,6 +106,7 @@ Use `--model mock/echo` for offline testing. Never require a real API key or net
 | Plugin API | `packages/harmus-plugin-sdk` |
 | Example plugin | `examples/plugins/word-count` |
 | Model providers and catalog | `crates/harmus-core` (providers), `packages/harmus` (catalog) |
+| GitHub release notes | `scripts/release-notes.py` (reads `CHANGELOG.md`) |
 | Context file loading rules | `crates/harmus-core`, documented in `docs/context-files.md` |
 
 ## Security

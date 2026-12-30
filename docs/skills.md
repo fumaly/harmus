@@ -78,9 +78,9 @@ harmus skills recommend "failing test in the parser"
 of failing silently:
 
 - a malformed name, an unknown `status`, or a `min_harmus` newer than the
-  running version is an **error** and blocks activation;
+  running version is an error and blocks activation;
 - a missing `version`, an empty body, or a tool name that is not a built-in
-  tool is a **warning**.
+  tool is a warning.
 
 ```sh
 harmus skills                      # list with status and scope
