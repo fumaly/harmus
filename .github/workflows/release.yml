@@ -345,7 +345,7 @@ jobs:
             shasum -a 256 harmus-v*.tar.gz harmus-v*.zip > SHA256SUMS
           fi
           cat SHA256SUMS
-          python3 ../scripts/release-manifest.py dist > release-manifest.json
+          python3 ../scripts/release-manifest.py . > release-manifest.json
           cat release-manifest.json
 
       - name: Attest build provenance
