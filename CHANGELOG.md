@@ -28,6 +28,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Release assembly invokes `release-manifest.py` on the current `dist`
+  directory after changing into it, so publishing no longer fails with
+  `no such directory: dist`
+
 - Project root detection no longer treats the global `~/.harmus` directory as
   a project marker, and the ignore walker strips Windows verbatim prefixes, so
   `repo.index` indexes the working project instead of the home directory on
