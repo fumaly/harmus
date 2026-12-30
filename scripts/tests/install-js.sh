@@ -40,7 +40,7 @@ export npm_config_cache="$WORK/npm-cache"
 mkdir -p "$WORK/home"
 export YARN_CACHE_FOLDER="$WORK/yarn-cache"
 export BUN_INSTALL_CACHE_DIR="$WORK/bun-cache"
-PACKAGES="harmus harmus-linux-x64 harmus-linux-arm64 harmus-macos-x64 harmus-macos-arm64 harmus-windows-x64"
+PACKAGES="harmus harmus-linux-x64 harmus-linux-arm64 harmus-macos-arm64 harmus-windows-x64"
 
 check() {
         local label="$1" bin="$2"
@@ -79,7 +79,6 @@ else
         Linux-x86_64 | Linux-amd64) platform="linux-x64" ;;
         Linux-aarch64 | Linux-arm64) platform="linux-arm64" ;;
         Darwin-arm64) platform="macos-arm64" ;;
-        Darwin-x86_64) platform="macos-x64" ;;
         *) platform="" ;;
         esac
         MAIN_SPEC="$WORK/pack/fumaly-harmus-$VERSION.tgz"

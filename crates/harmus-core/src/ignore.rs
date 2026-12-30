@@ -14,7 +14,7 @@ pub const HARMUS_IGNORE: &str = ".harmusignore";
 /// `.gitignore`, `.harmusignore`, and `.ignore`, skips `.git` and hidden
 /// entries.
 pub fn walker(root: &Path) -> Walk {
-    WalkBuilder::new(root)
+    WalkBuilder::new(crate::util::plain_path(root))
         .add_custom_ignore_filename(HARMUS_IGNORE)
         .git_ignore(true)
         .git_global(false)
@@ -27,12 +27,13 @@ pub fn walker(root: &Path) -> Walk {
 
 /// Collect files under `root` (relative paths) that pass ignore rules.
 pub fn walk_files(root: &Path) -> Vec<PathBuf> {
+    let root = crate::util::plain_path(root);
     let mut out = Vec::new();
-    for entry in walker(root) {
+    for entry in walker(&root) {
         match entry {
             Ok(e) if e.file_type().map(|t| t.is_file()).unwrap_or(false) => {
                 let p = e.into_path();
-                let rel = p.strip_prefix(root).map(|r| r.to_path_buf()).unwrap_or(p);
+                let rel = p.strip_prefix(&root).map(|r| r.to_path_buf()).unwrap_or(p);
                 out.push(rel);
             }
             _ => continue,
@@ -80,7 +81,7 @@ mod tests {
         let files = walk_files(&dir);
         let names: Vec<String> = files
             .iter()
-            .map(|f| f.to_string_lossy().to_string())
+            .map(|f| f.to_string_lossy().replace('\\', "/"))
             .collect();
         assert!(names.contains(&"src/main.rs".to_string()));
         assert!(!names.iter().any(|n| n.contains("secrets")));

@@ -13,7 +13,6 @@ OS="$(uname -s)"
 ARCH="$(uname -m)"
 case "$OS-$ARCH" in
 	Darwin-arm64) PLATFORM="darwin-arm64" ;;
-	Darwin-x86_64 | Darwin-amd64) PLATFORM="darwin-x64" ;;
 	Linux-x86_64 | Linux-amd64) PLATFORM="linux-x64" ;;
 	Linux-aarch64 | Linux-arm64) PLATFORM="linux-arm64" ;;
 	MINGW*-x86_64 | MSYS*-x86_64 | CYGWIN*-x86_64) PLATFORM="windows-x64" ;;

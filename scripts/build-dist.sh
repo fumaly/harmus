@@ -40,7 +40,6 @@ detect_target() {
                 Linux-x86_64 | Linux-amd64) echo "linux-x64" ;;
                 Linux-aarch64 | Linux-arm64) echo "linux-arm64" ;;
                 Darwin-arm64) echo "macos-arm64" ;;
-                Darwin-x86_64) echo "macos-x64" ;;
                 MINGW* | MSYS* | CYGWIN*) echo "windows-x64" ;;
                 *) echo "unsupported" ;;
         esac
@@ -62,10 +61,17 @@ while [ $# -gt 0 ]; do
         esac
 done
 
-if [ "$TARGET" = "unsupported" ]; then
-        echo "this host is not a supported release target" >&2
-        exit 2
-fi
+case "$TARGET" in
+        linux-x64 | linux-arm64 | macos-arm64 | windows-x64) ;;
+        unsupported)
+                echo "this host is not a supported release target" >&2
+                exit 2
+                ;;
+        *)
+                echo "unsupported release target: $TARGET" >&2
+                exit 2
+                ;;
+esac
 
 STAGE="$OUT/stage-$TARGET"
 rm -rf "$STAGE"

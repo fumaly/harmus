@@ -201,12 +201,27 @@ fn spawn_reader<R: Read + Send + 'static>(reader: Option<R>, tx: mpsc::Sender<St
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    const EXIT_COMMAND: &str = "echo hello; echo err >&2; exit 3";
+    #[cfg(windows)]
+    const EXIT_COMMAND: &str = "Write-Output hello; [Console]::Error.WriteLine('err'); exit 3";
+
+    #[cfg(unix)]
+    const LARGE_OUTPUT_COMMAND: &str = "yes x | head -c 100000";
+    #[cfg(windows)]
+    const LARGE_OUTPUT_COMMAND: &str = "Write-Output ('x' * 100000)";
+
+    #[cfg(unix)]
+    const SLEEP_COMMAND: &str = "sleep 5";
+    #[cfg(windows)]
+    const SLEEP_COMMAND: &str = "Start-Sleep -Seconds 5";
+
     #[test]
     fn captures_output_and_exit() {
         let dir = std::env::temp_dir();
         let cancel = AtomicBool::new(false);
         let out = run_shell(
-            "echo hello; echo err >&2; exit 3",
+            EXIT_COMMAND,
             &dir,
             Some(Duration::from_secs(10)),
             &cancel,
@@ -225,7 +240,7 @@ mod tests {
         let dir = std::env::temp_dir();
         let cancel = AtomicBool::new(false);
         let out = run_shell(
-            "sleep 5",
+            SLEEP_COMMAND,
             &dir,
             Some(Duration::from_millis(150)),
             &cancel,
@@ -245,7 +260,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(150));
             flag.store(true, Ordering::Relaxed);
         });
-        let out = run_shell("sleep 5", &dir, None, &cancel, &[], 1024).unwrap();
+        let out = run_shell(SLEEP_COMMAND, &dir, None, &cancel, &[], 1024).unwrap();
         assert!(out.cancelled);
     }
 
@@ -254,7 +269,7 @@ mod tests {
         let dir = std::env::temp_dir();
         let cancel = AtomicBool::new(false);
         let out = run_shell(
-            "yes x | head -c 100000",
+            LARGE_OUTPUT_COMMAND,
             &dir,
             Some(Duration::from_secs(10)),
             &cancel,

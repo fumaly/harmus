@@ -62,7 +62,6 @@ platform_target() {
         Linux-x86_64 | Linux-amd64) echo "linux-x64" ;;
         Linux-aarch64 | Linux-arm64) echo "linux-arm64" ;;
         Darwin-arm64) echo "macos-arm64" ;;
-        Darwin-x86_64) echo "macos-x64" ;;
         *) echo "" ;;
         esac
 }

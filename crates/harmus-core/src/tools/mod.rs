@@ -308,7 +308,9 @@ pub fn builtin_tools() -> Vec<Box<dyn Tool>> {
 
 /// A resolved path expressed relative to the workspace root.
 pub fn workspace_relative(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root)
+    let root = crate::security::canonicalish(root);
+    let path = crate::security::canonicalish(path);
+    path.strip_prefix(&root)
         .map(|p| p.to_string_lossy().replace('\\', "/"))
         .unwrap_or_else(|_| path.to_string_lossy().replace('\\', "/"))
 }

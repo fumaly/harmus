@@ -201,10 +201,12 @@ pub fn is_dirty(path: &Path) -> bool {
     let Some(root) = repo_root(parent) else {
         return false;
     };
+    let root = crate::security::canonicalish(&root);
+    let path = crate::security::canonicalish(path);
     let Ok(rel) = path.strip_prefix(&root) else {
         return false;
     };
-    let rel = rel.to_string_lossy().to_string();
+    let rel = rel.to_string_lossy().replace('\\', "/");
     status(parent)
         .map(|entries| entries.iter().any(|e| e.path == rel))
         .unwrap_or(false)
@@ -319,6 +321,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("harmus-git-{}", crate::util::short_id()));
         std::fs::create_dir_all(&dir).unwrap();
         git(&dir, &["init", "-q"]).unwrap();
+        git(&dir, &["config", "core.autocrlf", "false"]).unwrap();
         git(&dir, &["config", "user.email", "test@example.com"]).unwrap();
         git(&dir, &["config", "user.name", "Test"]).unwrap();
         std::fs::write(dir.join("a.txt"), "one\n").unwrap();
@@ -330,7 +333,10 @@ mod tests {
     #[test]
     fn detects_repo_branch_and_status() {
         let dir = init_repo();
-        assert_eq!(repo_root(&dir).unwrap(), dir.canonicalize().unwrap());
+        assert_eq!(
+            repo_root(&dir).unwrap().canonicalize().unwrap(),
+            dir.canonicalize().unwrap()
+        );
         assert!(branch(&dir).is_some());
         std::fs::write(dir.join("a.txt"), "two\n").unwrap();
         std::fs::write(dir.join("new.txt"), "new\n").unwrap();

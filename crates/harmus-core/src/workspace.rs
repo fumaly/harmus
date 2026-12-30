@@ -357,7 +357,10 @@ impl WorkspaceManager {
                 if !path.is_dir() {
                     continue;
                 }
-                if out.iter().any(|meta| meta.path == path) {
+                if out
+                    .iter()
+                    .any(|meta| security::canonicalish(&meta.path) == security::canonicalish(&path))
+                {
                     continue;
                 }
                 out.push(WorkspaceMeta {
@@ -452,6 +455,7 @@ mod tests {
 
     fn init_repo(dir: &Path) {
         git::git(dir, &["init", "-q"]).unwrap();
+        git::git(dir, &["config", "core.autocrlf", "false"]).unwrap();
         git::git(dir, &["config", "user.email", "test@example.com"]).unwrap();
         git::git(dir, &["config", "user.name", "Test"]).unwrap();
         std::fs::write(dir.join("README.md"), "base\n").unwrap();

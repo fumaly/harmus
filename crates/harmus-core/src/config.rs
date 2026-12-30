@@ -980,10 +980,15 @@ fn normalize_ollama_host(host: String) -> String {
 /// Find the project root: nearest ancestor of `cwd` with `.harmus` or
 /// `.harmusignore`; fall back to a `.git`-containing ancestor; then cwd.
 pub fn find_project_root(cwd: &Path) -> PathBuf {
+    let home = crate::util::absolute(&crate::util::home_dir());
+    find_project_root_in(cwd, &home)
+}
+
+fn find_project_root_in(cwd: &Path, home: &Path) -> PathBuf {
     let abs = crate::util::absolute(cwd);
     let mut dir: Option<&Path> = Some(abs.as_path());
     while let Some(d) = dir {
-        if d.join(".harmus").is_dir() || d.join(".harmusignore").is_file() {
+        if is_project_marker(d, home) {
             return d.to_path_buf();
         }
         dir = d.parent();
@@ -996,6 +1001,12 @@ pub fn find_project_root(cwd: &Path) -> PathBuf {
         dir = d.parent();
     }
     abs
+}
+
+/// The global agent directory lives at `$HOME/.harmus`; it must not make the
+/// home directory look like a project.
+fn is_project_marker(dir: &Path, home: &Path) -> bool {
+    (dir != home && dir.join(crate::AGENT_DIR).is_dir()) || dir.join(".harmusignore").is_file()
 }
 
 fn read_json_file(path: &Path) -> Value {
@@ -1487,12 +1498,26 @@ mod tests {
     }
 
     #[test]
+    fn global_agent_dir_is_not_a_project_marker() {
+        let home = std::env::temp_dir().join(format!("harmus-home-{}", crate::util::short_id()));
+        let project = home.join("project");
+        std::fs::create_dir_all(home.join(crate::AGENT_DIR)).unwrap();
+        std::fs::create_dir_all(project.join(crate::AGENT_DIR)).unwrap();
+        let home = home.canonicalize().unwrap();
+        let project = project.canonicalize().unwrap();
+        assert!(!is_project_marker(&home, &home));
+        assert!(is_project_marker(&project, &home));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
     fn project_root_detects_harmus_dir() {
         let dir = std::env::temp_dir().join(format!("harmus-test-{}", crate::util::short_id()));
         std::fs::create_dir_all(dir.join(".harmus")).unwrap();
-        assert_eq!(find_project_root(&dir), dir);
+        let root = dir.canonicalize().unwrap();
+        assert_eq!(find_project_root(&dir), root);
         // Nested dir still resolves to root.
         std::fs::create_dir_all(dir.join("sub/sub")).unwrap();
-        assert_eq!(find_project_root(&dir.join("sub/sub")), dir);
+        assert_eq!(find_project_root(&dir.join("sub/sub")), root);
     }
 }

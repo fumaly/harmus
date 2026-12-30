@@ -1195,14 +1195,15 @@ fn effective_system(session: &Session) -> String {
 
 /// Deterministic high-severity review findings over the workspace diff.
 fn high_severity_findings(session: &Session) -> Vec<crate::review::Finding> {
+    let root = crate::security::canonicalish(&session.root);
     let paths: Vec<String> = session
         .changes()
         .iter()
         .filter_map(|change| {
-            std::path::Path::new(&change.path)
-                .strip_prefix(&session.root)
+            crate::security::canonicalish(std::path::Path::new(&change.path))
+                .strip_prefix(&root)
                 .ok()
-                .map(|path| path.to_string_lossy().to_string())
+                .map(|path| path.to_string_lossy().replace('\\', "/"))
         })
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()

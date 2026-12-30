@@ -22,15 +22,13 @@ inputs.harmus.url = "github:fumaly/harmus";
 | `devShells.default` | cargo, rustc, rustfmt, clippy, bun, curl, unzip, jq |
 | `formatter` | `nixfmt-rfc-style` |
 
-Exposed systems: `x86_64-linux`, `aarch64-linux`, `x86_64-darwin`,
-`aarch64-darwin`. Each one has an OpenTUI native library with a pinned hash; any
-other system fails evaluation with a clear message instead of silently building
-something unsupported.
+Exposed systems: `x86_64-linux`, `aarch64-linux`, `aarch64-darwin`. Each one
+has an OpenTUI native library with a pinned hash; any other system fails
+evaluation with a clear message instead of silently building something
+unsupported.
 
-The flake pins nixpkgs 26.05 and commits `flake.lock`. 26.05 supports
-`x86_64-darwin` and still ships an Intel Bun build; `nixos-unstable` dropped
-both, so evaluating the Intel macOS output there fails before the package is
-reached.
+The flake pins nixpkgs 26.05 and commits `flake.lock` for reproducible
+evaluation.
 
 ## How the package is built
 
