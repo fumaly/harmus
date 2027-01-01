@@ -2,9 +2,8 @@
 //!
 //! The updater must never write into a tree another tool owns, so it first
 //! works out *how* Harmus was installed. Detection is evidence-based: an
-//! explicit marker left by an installer, the executable path, the image the
-//! process runs in, and the layout only one installer produces. A version
-//! string is never used as evidence.
+//! explicit marker left by an installer, the executable path, and the layout
+//! only one installer produces. A version string is never used as evidence.
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -18,7 +17,6 @@ pub enum InstallSource {
     Yarn,
     Homebrew,
     Nix,
-    Docker,
     /// `install.sh` / `install.ps1` (the archive installer).
     OfficialInstaller,
     /// Binaries placed on PATH by hand or by another tool.
@@ -35,7 +33,6 @@ impl InstallSource {
             InstallSource::Yarn => "yarn",
             InstallSource::Homebrew => "homebrew",
             InstallSource::Nix => "nix",
-            InstallSource::Docker => "docker",
             InstallSource::OfficialInstaller => "install.sh",
             InstallSource::Manual => "manual",
             InstallSource::Unknown => "unknown",
@@ -51,7 +48,6 @@ impl InstallSource {
             InstallSource::Yarn => "Yarn",
             InstallSource::Homebrew => "Homebrew",
             InstallSource::Nix => "Nix",
-            InstallSource::Docker => "Docker",
             InstallSource::OfficialInstaller => "Official Installer",
             InstallSource::Manual => "Manual binary",
             InstallSource::Unknown => "Unknown",
@@ -66,7 +62,6 @@ impl InstallSource {
             "yarn" => Some(InstallSource::Yarn),
             "homebrew" | "brew" => Some(InstallSource::Homebrew),
             "nix" | "nixos" => Some(InstallSource::Nix),
-            "docker" | "container" => Some(InstallSource::Docker),
             "install.sh" | "installer" | "official" => Some(InstallSource::OfficialInstaller),
             "manual" => Some(InstallSource::Manual),
             "unknown" => Some(InstallSource::Unknown),
@@ -99,7 +94,6 @@ impl InstallSource {
             InstallSource::Pnpm => &["pnpm", "add", "-g", "harmus@latest"],
             InstallSource::Yarn => &["yarn", "global", "add", "harmus@latest"],
             InstallSource::Homebrew => &["brew", "upgrade", "harmus"],
-            InstallSource::Docker => &["docker", "pull", "ghcr.io/fumaly/harmus:latest"],
             _ => return None,
         };
         Some(words.iter().map(|word| word.to_string()).collect())
@@ -269,24 +263,6 @@ fn is_nix_path(path: &str) -> bool {
     path.starts_with("/nix/store/") || path_contains(path, "/nix/store/")
 }
 
-fn in_docker() -> bool {
-    if Path::new("/.dockerenv").exists() {
-        return true;
-    }
-    std::fs::read_to_string("/proc/1/cgroup")
-        .map(|text| {
-            text.contains("docker")
-                || text.contains("kubepods")
-                || text.contains("containerd")
-                || text.contains("podman")
-        })
-        .unwrap_or(false)
-}
-
-fn under_home(path: &Path) -> bool {
-    path.starts_with(crate::util::home_dir())
-}
-
 /// Detect the installation that owns the running binary.
 pub fn detect() -> Installation {
     let exe = current_exe();
@@ -296,7 +272,7 @@ pub fn detect() -> Installation {
     let marker = read_marker(&prefix);
     let mut evidence = Vec::new();
 
-    // 1. An explicit method — the Docker image sets this, and tests use it.
+    // 1. An explicit method — installers and tests set this.
     let explicit = std::env::var("HARMUS_INSTALL_METHOD")
         .ok()
         .and_then(|value| InstallSource::parse(&value))
@@ -346,11 +322,6 @@ pub fn detect() -> Installation {
         (
             InstallSource::Homebrew,
             "executable inside a Homebrew prefix",
-        )
-    } else if in_docker() && !under_home(&prefix) {
-        (
-            InstallSource::Docker,
-            "container environment outside the home directory",
         )
     } else if prefix.join("lib").join("harmus.js").exists() {
         // The bundled layout only the official installer produces.
@@ -470,7 +441,6 @@ mod tests {
         assert!(InstallSource::OfficialInstaller.is_self_managed());
         assert!(!InstallSource::Homebrew.is_self_managed());
         assert!(!InstallSource::Nix.is_self_managed());
-        assert!(!InstallSource::Docker.is_self_managed());
     }
 
     #[test]

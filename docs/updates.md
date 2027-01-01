@@ -43,17 +43,16 @@ notes, and the exact command that performs the update.
 The updater does not guess from a version string. It looks for evidence, in
 this order:
 
-1. `HARMUS_INSTALL_METHOD` or `HARMUS_LAUNCHER`, set by the Docker image and
-   the npm shim.
+1. `HARMUS_INSTALL_METHOD` or `HARMUS_LAUNCHER`, set by installers and the npm
+   shim.
 2. `install.json` or `.harmus-install.json` in the install prefix, written by
    `install.sh`, `install.ps1`, or Harmus itself after a self-update.
 3. The executable path: `/nix/store/...` for Nix, `node_modules` plus a manager
    marker for npm, Bun, pnpm, and Yarn, or a Homebrew prefix such as
    `/opt/homebrew/Cellar` or `/home/linuxbrew`.
-4. A container environment outside `$HOME` for Docker.
-5. The bundled layout (`lib/harmus.js` beside `bin/`) or a prefix named
+4. The bundled layout (`lib/harmus.js` beside `bin/`) or a prefix named
    `.harmus` for the official installer.
-6. Otherwise, a manual installation.
+5. Otherwise, a manual installation.
 
 Unidentifiable installations get the safe manual path. Harmus explains where
 the archives are and never edits a tree it cannot attribute.
@@ -70,7 +69,6 @@ the archives are and never edits a tree it cannot attribute.
 | Yarn | `yarn global add harmus@latest` (Classic) |
 | Homebrew | `brew upgrade harmus` |
 | Nix | `nix profile upgrade '.*harmus.*'`, or `nix flake update harmus` for a flake input |
-| Docker | `docker pull ghcr.io/fumaly/harmus:latest`, then start a new container |
 | Source checkout | `git pull`, then rebuild; the tree is read-only for the updater |
 
 Harmus never runs an upgrade command for a package manager. It prints the
@@ -173,7 +171,7 @@ Environment variables:
 | `HARMUS_UPDATE_CHANNEL=preview` | override the channel |
 | `HARMUS_UPDATE_CACHE_DIR` | where release metadata is cached |
 | `HARMUS_INSTALL_PREFIX` | override the detected install root |
-| `HARMUS_INSTALL_METHOD` | force a source (`npm`, `homebrew`, `docker`, ...) |
+| `HARMUS_INSTALL_METHOD` | force a source (`npm`, `homebrew`, `nix`, ...) |
 
 ## Notifications and caching
 
@@ -188,11 +186,9 @@ Environment variables:
 - Nothing about you is sent. The request is a plain GET of the public release
   list: no project content, no credentials, no session data.
 
-## Nix and Docker are never self-updated
+## Nix is never self-updated
 
-- Nix: the store is immutable. Harmus prints the profile or flake update
-  command and never writes to the store path.
-- Docker: the image is immutable and shared. Harmus prints the pull command and
-  tells you to start a new container. Nothing inside the container is patched.
+The store is immutable. Harmus prints the profile or flake update command and
+never writes to the store path.
 
-See [nix.md](nix.md) and [docker.md](docker.md).
+See [nix.md](nix.md).

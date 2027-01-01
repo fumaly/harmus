@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.1] - 2027-01-01
+
+1.1.1 supersedes the withdrawn 1.1.0. It fixes the npm packaging bug that made
+1.1.0 uninstallable and removes the Docker distribution channel.
+
 ### Fixed
 
 - The self-managed updater distribution test no longer assumes the repository
@@ -17,8 +22,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The JavaScript install test repacks the main package for Bun as well as pnpm
   and Yarn, so Bun installs the locally built platform package instead of
   resolving the published one from the registry.
+- Short ids keep the counter when the clock is coarse. The 12-character id
+  kept only the high 48 bits, so parallel tests could share temporary
+  directories and fail nondeterministically.
+
+### Removed
+
+- Docker distribution. The `Dockerfile`, `docker-compose.yaml`, the GHCR image
+  publish job, and the Docker install source are gone. The supported channels
+  are the archive installers, npm, Homebrew, and Nix.
 
 ## [1.1.0] - 2027-01-01
+
+> **Withdrawn.** The published npm packages lost their executable bits, so
+> `npm install -g harmus@1.1.0` and `bun add -g harmus@1.1.0` cannot start.
+> The GitHub release and tag were removed. Use 1.1.1 or later.
 
 Development modes with enforced write scopes, adaptive execution strategies, an
 evidence-based completion verdict, grounded repository answers, session
