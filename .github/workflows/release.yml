@@ -406,6 +406,20 @@ jobs:
           path: collect
           pattern: dist-*
 
+      - name: Restore executable bits
+        # upload-artifact does not preserve file modes. Without this, npm
+        # publishes non-executable binaries and the shim cannot start the
+        # launcher or the bundled Bun.
+        run: |
+          set -eu
+          find collect -path '*/npm/harmus-*/bin/*' -type f -exec chmod 0755 {} +
+          find collect -path '*/npm/harmus-*/lib/bun*' -type f -exec chmod 0755 {} +
+          find collect -path '*/npm/harmus/bin/harmus.js' -type f -exec chmod 0755 {} +
+          if find collect \( -path '*/npm/harmus-*/bin/*' -o -path '*/npm/harmus-*/lib/bun*' -o -path '*/npm/harmus/bin/harmus.js' \) -type f ! -perm -u+x | grep -q .; then
+            echo "the downloaded npm trees contain non-executable files" >&2
+            exit 1
+          fi
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22

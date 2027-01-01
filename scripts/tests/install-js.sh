@@ -7,12 +7,12 @@
 # Two modes:
 #
 #   Without HARMUS_TEST_REGISTRY, the packages are packed to tarballs and passed
-#   to the installer by path. pnpm and Yarn cannot resolve *optional*
-#   dependencies from a directory, so for those two the main package is
-#   repacked with the platform package as a `file:` optional dependency. That
-#   proves the shim, the executable linking, and the permissions under pnpm and
-#   Yarn; it does not prove registry resolution of the optional dependency,
-#   which the release pipeline verifies after publishing.
+#   to the installer by path. Bun, pnpm, and Yarn need the platform package
+#   declared as a `file:` optional dependency rather than passed alongside the
+#   main package, so for those three the main package is repacked. That proves
+#   the shim, the executable linking, and the permissions under those managers;
+#   it does not prove registry resolution of the optional dependency, which the
+#   release pipeline verifies after publishing.
 #
 #   With HARMUS_TEST_REGISTRY=http://127.0.0.1:4873 (a writable, empty registry)
 #   the packages are published there and every manager installs by name, which
@@ -105,17 +105,7 @@ mkdir -p "$project" && ( cd "$project" && printf '{"name":"t","private":true}\n'
         npm install ${REGISTRY:+--registry "$REGISTRY"} "$MAIN_SPEC" $EXTRA_SPEC >"$WORK/npm-local.log" 2>&1 )
 check "npm (local)" "$project/node_modules/.bin/harmus"
 
-# Bun ---------------------------------------------------------------
-if command -v bun >/dev/null 2>&1; then
-        BUN_INSTALL="$WORK/bun" bun add -g ${REGISTRY:+--registry "$REGISTRY"} "$MAIN_SPEC" $EXTRA_SPEC >"$WORK/bun.log" 2>&1 ||
-                echo "note: bun add reported a problem (see bun.log)"
-        check "bun (global)" "$WORK/bun/bin/harmus"
-        unset BUN_INSTALL
-else
-        echo "skip: bun not installed"
-fi
-
-# pnpm and Yarn: the platform package as a file: optional dependency -------
+# Bun, pnpm, and Yarn: the platform package as a file: optional dependency ----
 if [ -z "$REGISTRY" ]; then
         local_main="$WORK/pack/local-harmus"
         cp -R "$NPM_DIR/harmus" "$local_main"
@@ -131,6 +121,16 @@ PYEOF
         LOCAL_MAIN="$WORK/pack/harmus-$VERSION.tgz"
 else
         LOCAL_MAIN="$MAIN_SPEC"
+fi
+
+# Bun ---------------------------------------------------------------
+if command -v bun >/dev/null 2>&1; then
+        BUN_INSTALL="$WORK/bun" bun add -g ${REGISTRY:+--registry "$REGISTRY"} "$LOCAL_MAIN" >"$WORK/bun.log" 2>&1 ||
+                echo "note: bun add reported a problem (see bun.log)"
+        check "bun (global)" "$WORK/bun/bin/harmus"
+        unset BUN_INSTALL
+else
+        echo "skip: bun not installed"
 fi
 
 if command -v pnpm >/dev/null 2>&1; then

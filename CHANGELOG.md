@@ -11,6 +11,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The self-managed updater distribution test no longer assumes the repository
   version is 1.0.0. Its fake installation reports a fixed version, so the
   rollback assertions keep passing after a version bump.
+- The npm publish job restores executable bits after downloading the release
+  artifacts. `upload-artifact` drops file modes, so published platform packages
+  shipped `bin/*` and `lib/bun` as `0644` and `harmus` could not start.
+- The JavaScript install test repacks the main package for Bun as well as pnpm
+  and Yarn, so Bun installs the locally built platform package instead of
+  resolving the published one from the registry.
 
 ## [1.1.0] - 2027-01-01
 
