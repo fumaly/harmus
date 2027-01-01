@@ -415,6 +415,13 @@ pub struct Config {
     pub review_gate: crate::review::GatePolicy,
     /// How much runs without approval.
     pub autonomy: crate::security::AutonomyLevel,
+    /// Development mode (`architect`, `coding`, `debug`, `review`,
+    /// `research`, `refactor`, `test`). Unset means `coding`.
+    pub mode: Option<String>,
+    /// Per-mode overrides, keyed by mode name.
+    pub modes: BTreeMap<String, crate::mode::ModeOverrides>,
+    /// Adaptive execution strategy policy.
+    pub strategy: crate::strategy::StrategySettings,
     /// Wall-clock cap for one user request (0 disables the deadline).
     pub turn_timeout_secs: u64,
     /// Snapshot files before Harmus changes them.
@@ -465,6 +472,9 @@ impl Default for Config {
             workspaces: WorkspaceSettings::default(),
             review_gate: crate::review::GatePolicy::Advisory,
             autonomy: crate::security::AutonomyLevel::default(),
+            mode: None,
+            modes: BTreeMap::new(),
+            strategy: crate::strategy::StrategySettings::default(),
             turn_timeout_secs: DEFAULT_TURN_TIMEOUT_SECS,
             checkpoints: true,
             project_root: PathBuf::new(),
@@ -549,6 +559,17 @@ impl Config {
         }
         if env_flag("HARMUS_ALLOW_DESTRUCTIVE") {
             cfg.allow_destructive = true;
+        }
+        if let Some(mode) = crate::util::env_prefixed("MODE") {
+            cfg.mode = Some(mode.trim().to_ascii_lowercase());
+        }
+        if let Some(strategy) = crate::util::env_prefixed("STRATEGY") {
+            match crate::strategy::Strategy::parse(&strategy) {
+                Some(parsed) => cfg.strategy.force = Some(parsed),
+                None => eprintln!(
+                    "# ignoring HARMUS_STRATEGY={strategy:?}: valid values are direct, planned, orchestrated, research-first, verify-first"
+                ),
+            }
         }
         if let Some(channel) = crate::util::env_prefixed("UPDATE_CHANNEL") {
             if crate::update::release::Channel::parse(&channel).is_some() {
@@ -1094,6 +1115,44 @@ fn apply_settings(cfg: &mut Config, v: &Value) {
     if let Some(autonomy) = obj.get("autonomy").and_then(Value::as_str) {
         if let Some(level) = crate::security::AutonomyLevel::parse(autonomy) {
             cfg.autonomy = level;
+        }
+    }
+    if let Some(mode) = obj.get("mode").and_then(Value::as_str) {
+        cfg.mode = Some(mode.trim().to_ascii_lowercase());
+    }
+    if let Some(modes) = obj.get("modes").and_then(Value::as_object) {
+        for (name, value) in modes {
+            match serde_json::from_value::<crate::mode::ModeOverrides>(value.clone()) {
+                Ok(overrides) => {
+                    cfg.modes
+                        .insert(name.trim().to_ascii_lowercase(), overrides);
+                }
+                Err(error) => {
+                    eprintln!("# ignoring modes.{name}: {error}");
+                }
+            }
+        }
+    }
+    if let Some(strategy) = obj.get("strategy").and_then(Value::as_object) {
+        if let Some(b) = strategy.get("auto").and_then(Value::as_bool) {
+            cfg.strategy.auto = b;
+        }
+        if let Some(name) = strategy.get("force").and_then(Value::as_str) {
+            match crate::strategy::Strategy::parse(name) {
+                Some(parsed) => cfg.strategy.force = Some(parsed),
+                None => eprintln!(
+                    "# ignoring strategy.force = {name:?}: valid values are direct, planned, orchestrated, research-first, verify-first"
+                ),
+            }
+        }
+        if let Some(b) = strategy.get("allowOrchestration").and_then(Value::as_bool) {
+            cfg.strategy.allow_orchestration = b;
+        }
+        if let Some(n) = strategy.get("researchReads").and_then(Value::as_u64) {
+            cfg.strategy.research_reads = (n as usize).clamp(0, 20);
+        }
+        if let Some(n) = strategy.get("maxEscalations").and_then(Value::as_u64) {
+            cfg.strategy.max_escalations = (n as u32).clamp(0, 5);
         }
     }
     if let Some(skills) = obj.get("skills").and_then(Value::as_object) {

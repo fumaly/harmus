@@ -38,6 +38,11 @@ impl Tool for BashTool {
         let Some(command) = str_field(input, "command") else {
             return ToolResult::err("bash: missing required field `command`");
         };
+        if let Some(policy) = &ctx.policy {
+            if let Err(reason) = policy.check_shell(&command) {
+                return ToolResult::err(format!("bash: {reason}"));
+            }
+        }
         let timeout_secs = input
             .get("timeout")
             .and_then(Value::as_f64)

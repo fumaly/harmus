@@ -49,6 +49,8 @@ fn run(args: Vec<String>) -> i32 {
         Some("checkpoint") => cmd_checkpoint(&args[1..]),
         Some("map") => cmd_map(&args[1..]),
         Some("index") => cli_extra::cmd_index(&args[1..]),
+        Some("answer") => cli_extra::cmd_answer(&args[1..]),
+        Some("modes") => cli_extra::cmd_modes(&args[1..]),
         Some("deliver") => cli_extra::cmd_deliver(&args[1..]),
         Some("skills") => cli_extra::cmd_skills(&args[1..]),
         Some("memory") => cli_extra::cmd_memory(&args[1..]),
@@ -66,6 +68,7 @@ fn run(args: Vec<String>) -> i32 {
         Some("context") => cmd_context(&args[1..]),
         Some("sessions") => cmd_sessions(&args[1..]),
         Some("doctor") => cmd_doctor(&args[1..]),
+        Some("doctor-report") => cli_extra::cmd_doctor_report(&args[1..]),
         Some(other) => {
             eprintln!("harmus-core: unknown command `{other}`");
             print_help();
@@ -116,6 +119,7 @@ USAGE:
   harmus-core context [--cwd <dir>]                list loaded markdown context files
   harmus-core sessions [list|show|search|rename|delete|stats] [--cwd <dir>]
   harmus-core doctor                               environment and self-test report
+  harmus-core doctor-report [path] [--redact-paths] redacted diagnostic report
   harmus-core version                              print the version
 
 OPTIONS for ask:
@@ -611,6 +615,23 @@ pub(crate) fn print_event(event: &AgentEvent, json_mode: bool, suppress_text: bo
             status,
             summary,
         } => eprintln!("# integration {task_id} {status}: {summary}"),
+        AgentEvent::Mode { mode, policy } => {
+            let writes = policy.get("writes").and_then(|v| v.as_str()).unwrap_or("?");
+            eprintln!("# mode: {mode} (writes: {writes})");
+        }
+        AgentEvent::Strategy {
+            strategy,
+            reason,
+            escalated,
+            ..
+        } => {
+            let label = if *escalated {
+                "strategy (escalated)"
+            } else {
+                "strategy"
+            };
+            eprintln!("# {label}: {strategy} — {reason}");
+        }
         AgentEvent::Notice { text } => eprintln!("# {text}"),
         AgentEvent::Usage { .. } | AgentEvent::TurnStart { .. } | AgentEvent::TurnEnd { .. } => {}
     }
@@ -1285,6 +1306,29 @@ fn cmd_sessions(args: &[String]) -> i32 {
                 }
             }
         }
+        "branch" => {
+            let Some(id) = positional(args, &["--cwd"]).get(1).cloned() else {
+                eprintln!("harmus-core sessions branch <id> [--name <name>]");
+                return 2;
+            };
+            let name = flag_value(args, "--name");
+            match harmus_core::session::branch_session(&root, &id, name.as_deref()) {
+                Ok(summary) => {
+                    println!(
+                        "branched {} → {} ({})",
+                        id,
+                        summary.id,
+                        summary.path.display()
+                    );
+                    println!("resume it with: harmus resume {}", summary.id);
+                    0
+                }
+                Err(error) => {
+                    eprintln!("harmus-core: {error}");
+                    1
+                }
+            }
+        }
         "delete" => {
             let Some(id) = positional(args, &["--cwd"]).get(1).cloned() else {
                 eprintln!("harmus-core sessions delete <id>");
@@ -1411,6 +1455,76 @@ fn cmd_doctor(args: &[String]) -> i32 {
             "not built yet (run `harmus index`)".to_string()
         }
     );
+
+    let diagnostics = harmus_core::index::diagnose(&config.project_root);
+    if diagnostics.present {
+        println!(
+            "  index health: {} file(s), {} stale, {} missing{}",
+            diagnostics.files,
+            diagnostics.stale.len(),
+            diagnostics.missing.len(),
+            if diagnostics.partial { ", partial" } else { "" }
+        );
+        if diagnostics.interrupted {
+            println!("    ! a previous index build was interrupted; run `harmus index --refresh`");
+        }
+        if let Some(backup) = &diagnostics.corrupt_backup {
+            println!("    ! a corrupt index was quarantined at {backup}");
+        }
+        for issue in diagnostics.issues.iter().take(3) {
+            println!("    ! {issue}");
+        }
+    }
+
+    let sessions = harmus_core::session::list_sessions(&config.project_root);
+    let session_bytes: u64 = sessions
+        .iter()
+        .filter_map(|session| std::fs::metadata(&session.path).ok())
+        .map(|meta| meta.len())
+        .sum();
+    println!(
+        "  sessions   : {} saved, {} on disk",
+        sessions.len(),
+        harmus_core::util::format_size(session_bytes)
+    );
+    if sessions.len() > 200 {
+        println!("    tip: `harmus sessions delete <id>` prunes transcripts you no longer need");
+    }
+
+    match harmus_core::mode::ModePolicy::from_config(&config) {
+        Ok(policy) => {
+            println!(
+                "  mode       : {} (writes {}{}{})",
+                policy.mode.as_str(),
+                policy.writes.as_str(),
+                if policy.require_verification {
+                    ", checks required"
+                } else {
+                    ""
+                },
+                if policy.require_plan {
+                    ", plan required"
+                } else {
+                    ""
+                }
+            );
+            println!(
+                "  strategy   : {}",
+                match config.strategy.force {
+                    Some(forced) => format!("forced to {}", forced.as_str()),
+                    None if config.strategy.auto => {
+                        "adaptive (direct, planned, orchestrated, research-first, verify-first)"
+                            .to_string()
+                    }
+                    None => "planned (strategy.auto = false)".to_string(),
+                }
+            );
+        }
+        Err(error) => {
+            println!("  mode       : INVALID — {error}");
+            failures += 1;
+        }
+    }
 
     let profile = harmus_core::verify::detect(&config.project_root, &config.verify);
     println!("  project    : {}", profile.kind.as_str());
@@ -1547,6 +1661,19 @@ fn cmd_doctor(args: &[String]) -> i32 {
         }
         Err(e) => {
             println!("  tool loop  : FAIL — {e}");
+            failures += 1;
+        }
+    }
+
+    if has_flag(args, "--report") {
+        println!();
+        let report_args: Vec<String> = args
+            .iter()
+            .filter(|arg| *arg != "--json")
+            .cloned()
+            .collect();
+        let code = cli_extra::cmd_doctor_report(&report_args);
+        if code != 0 {
             failures += 1;
         }
     }

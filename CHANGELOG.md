@@ -6,7 +6,84 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.0] - 2027-01-01
+
+Development modes with enforced write scopes, adaptive execution strategies, an
+evidence-based completion verdict, grounded repository answers, session
+branching, and a redacted diagnostic report. The v1.0.0 installation and update
+paths are unchanged.
+
+### Added
+
+- Development modes: `architect`, `coding`, `debug`, `review`, `research`,
+  `refactor`, and `test` (`harmus ask --mode`, `HARMUS_MODE`, `mode` in
+  settings, `/mode` in the TUI, `harmus modes` to inspect them). A mode is
+  enforced, not merely described: read-only modes cannot write files or run
+  state-changing shell commands and are not offered plugin or MCP tools, `test`
+  may only write test files, `debug` must run a command before its first edit,
+  and `debug`, `refactor`, and `test` must pass their checks before the task can
+  be reported complete.
+- Adaptive execution strategies: `direct`, `planned`, `orchestrated`,
+  `research-first`, and `verify-first` (`--strategy`, `HARMUS_STRATEGY`,
+  `strategy` in settings). The default chooses from the mode, the request, the
+  risky-area words, the repository size, and the number of work items, and
+  records why. A stalled run escalates to a stronger strategy, at most
+  `strategy.maxEscalations` times (default 2), and the switch is reported.
+- Completion audit on every run: `verified`, `unverified`, `reported`, or
+  `incomplete`, computed from changed files, command results, verification
+  evidence, and plan state. A partial result says so instead of reporting
+  success. `harmus ask --json` exposes it as `report.audit` in the final event.
+- `harmus answer "<question>"` and `/answer` in the TUI: grounded repository
+  answers with file and line citations for `where`, `dependents`, `tests`,
+  `impact`, and `call-flow` questions. Answers cite the declaration first, then
+  code references, then comments; inline test modules count as coverage and cite
+  the test function; a name with no declaration is reported as such instead of
+  being presented as an implementation.
+- `harmus sessions branch <id> [--name <name>]` and `/branch [name]`: fork a
+  transcript into a new session, leaving the original untouched. The branch
+  records `parent` and `branchedFrom`, keeps the format readable by v1.0.0, and
+  requires no migration.
+- `harmus doctor --report [path]`: write a diagnostic report locally with
+  secrets redacted and optional path redaction (`--redact-paths`). Nothing is
+  uploaded. The report is produced by `harmus-core doctor-report`, so the CLI
+  does not re-run the whole doctor to write it.
+- `harmus doctor` reports index health (stale, missing, partial, interrupted,
+  quarantined), the active mode and strategy, and session storage.
+- `harmus-core modes [--json]` and the `modes.list` RPC return every mode with
+  its write scope, tools, requirements, and the active strategy.
+- `crates/harmus-core/examples/bench.rs` and `scripts/bench-v11.sh`: reproducible
+  benchmarks that need no network, key, or provider. `HARMUS_BASE=<v1.0.0 tree>`
+  compares against a baseline.
+
 ### Changed
+
+- A warm `harmus index` no longer rewrites the index file when the build reused
+  every entry and parsed nothing. Measured on this repository: 6.40 ms → 4.58 ms
+  (median of 15 runs); on a 400-file fixture: 11.1 ms → 4.5 ms. A full rebuild
+  is unchanged (22.7 ms), as are startup (1.2 ms), session load (3.5 ms), and
+  the repository overview (6.9 ms).
+- The `where` answer path always adds source references after the declaration
+  instead of only when no declaration exists, and de-duplicates citations by
+  file and line.
+- Mode, strategy, and the audit verdict are reported by `harmus ask`, the TUI
+  status area, and the JSON result, so the run can be explained afterwards.
+
+### Fixed
+
+- `harmus answer` reported a covered symbol as untested when its tests lived in
+  an inline `#[cfg(test)]` module, `describe` block, or `unittest` class in the
+  same file.
+- `harmus answer` ranked a mention inside a comment or doc string above the
+  code that uses the name.
+
+### Security
+
+- Modes only subtract capability. No mode relaxes `confirmBash`, the workspace
+  boundary, or `.harmusignore` handling, and a write scope can never widen
+  where files may be written.
+- `doctor --report` redacts API keys, tokens, and passwords with the existing
+  trace redaction rules and never uploads the report.
+
 
 - The npm package is published as `harmus` instead of `@fumaly/harmus`. The
   platform packages follow the same name: `harmus-linux-x64`,
@@ -889,3 +966,5 @@ Documentation
 
 [0.1.0]: https://github.com/Fumaly/harmus/releases/tag/v0.1.0
 [0.9.0]: https://github.com/Fumaly/harmus/releases/tag/v0.9.0
+[1.0.0]: https://github.com/Fumaly/harmus/releases/tag/v1.0.0
+[1.1.0]: https://github.com/fumaly/harmus/releases/tag/v1.1.0

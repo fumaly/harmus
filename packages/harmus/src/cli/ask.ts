@@ -29,6 +29,8 @@ interface AskOptions {
         verify: boolean;
         yes: boolean;
         maxTurns?: number;
+        mode?: string;
+        strategy?: string;
 }
 
 function parseArgs(args: string[]): { options: AskOptions; prompt: string } {
@@ -54,6 +56,8 @@ function parseArgs(args: string[]): { options: AskOptions; prompt: string } {
                 else if (a === "--no-verify") options.verify = false;
                 else if (a === "--yes" || a === "-y") options.yes = true;
                 else if (a === "--max-turns") options.maxTurns = Number(args[++i]) || undefined;
+                else if (a === "--mode") options.mode = args[++i];
+                else if (a === "--strategy") options.strategy = args[++i];
                 else promptParts.push(a);
         }
         options.cwd = resolve(options.cwd);
@@ -169,6 +173,8 @@ export async function cmdAsk(args: string[]): Promise<number> {
                         cwd,
                         verify: options.verify,
                         maxTurns: options.maxTurns,
+                        mode: options.mode,
+                        strategy: options.strategy,
                 });
                 const usage = result.usage ?? { input_tokens: 0, output_tokens: 0 };
                 if (options.json) {
@@ -201,6 +207,10 @@ export async function cmdAsk(args: string[]): Promise<number> {
                         }
                         for (const issue of result.report?.remaining ?? []) {
                                 console.error(`harmus: remaining: ${issue}`);
+                        }
+                        const audit = result.report?.audit;
+                        if (audit) {
+                                console.error(dim(`# completion: ${audit.verdict}`));
                         }
                 }
                 await bridge.shutdown();

@@ -1652,6 +1652,7 @@ fn isolated_task_ctx(
             step.files.clone(),
         ))),
         external: external.clone(),
+        policy: None,
     }
 }
 
@@ -1682,6 +1683,7 @@ fn shared_task_ctx(
             step.files.clone(),
         ))),
         external: external.clone(),
+        policy: None,
     }
 }
 

@@ -68,6 +68,120 @@ pub struct FinalReport {
     /// True when verification passed (or did not apply) and the plan has no
     /// failed steps.
     pub success: bool,
+    /// Evidence-based completion audit, recomputed whenever the report
+    /// changes.
+    #[serde(default)]
+    pub audit: CompletionAudit,
+}
+
+/// One piece of evidence behind a completion verdict.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Evidence {
+    pub kind: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
+/// What the run actually observed, independent of what the model claimed.
+///
+/// Verdicts:
+/// - `reported`: nothing needed changing and nothing was claimed as verified;
+/// - `verified`: the changes passed recorded checks;
+/// - `unverified`: changes were made but no passing check backs them;
+/// - `incomplete`: a plan step, a check, or a required piece of evidence is
+///   missing.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CompletionAudit {
+    pub verdict: String,
+    pub evidence: Vec<Evidence>,
+    pub missing: Vec<String>,
+}
+
+impl CompletionAudit {
+    pub fn is_verified(&self) -> bool {
+        self.verdict == "verified"
+    }
+
+    fn build(
+        files: &[FileReport],
+        commands: &[CommandRecord],
+        verification: Option<&VerificationReport>,
+        plan: Option<&Plan>,
+        success: bool,
+        remaining: &[String],
+    ) -> CompletionAudit {
+        let mut evidence = Vec::new();
+        evidence.push(Evidence {
+            kind: "changes".into(),
+            ok: !files.is_empty(),
+            detail: if files.is_empty() {
+                "no files were modified".into()
+            } else {
+                format!("{} modified", crate::util::plural(files.len(), "file"))
+            },
+        });
+        let failed_commands = commands.iter().filter(|c| !c.ok).count();
+        evidence.push(Evidence {
+            kind: "commands".into(),
+            ok: failed_commands == 0,
+            detail: if commands.is_empty() {
+                "no commands were run".into()
+            } else {
+                format!("{} run, {failed_commands} failed", commands.len())
+            },
+        });
+        let verification_passed = verification
+            .map(|report| report.ok && !report.skipped)
+            .unwrap_or(false);
+        evidence.push(Evidence {
+            kind: "verification".into(),
+            ok: verification_passed,
+            detail: match verification {
+                Some(report) if report.skipped => {
+                    format!("skipped: {}", report.summary_line())
+                }
+                Some(report) => report.summary_line(),
+                None => "not run".into(),
+            },
+        });
+        evidence.push(Evidence {
+            kind: "plan".into(),
+            ok: plan.map(|plan| plan.is_complete()).unwrap_or(true),
+            detail: match plan {
+                Some(plan) => plan.summary_line(),
+                None => "no plan".into(),
+            },
+        });
+
+        let verdict = if !success {
+            "incomplete"
+        } else if verification_passed {
+            "verified"
+        } else if files.is_empty() {
+            "reported"
+        } else {
+            "unverified"
+        };
+        let missing: Vec<String> = remaining.to_vec();
+        CompletionAudit {
+            verdict: verdict.to_string(),
+            evidence,
+            missing,
+        }
+    }
+
+    /// One-line summary for terminals and the TUI.
+    pub fn summary_line(&self) -> String {
+        let detail = self
+            .evidence
+            .iter()
+            .map(|item| item.detail.clone())
+            .collect::<Vec<_>>()
+            .join("; ");
+        format!("{} — {detail}", self.verdict)
+    }
 }
 
 impl FinalReport {
@@ -145,6 +259,14 @@ impl FinalReport {
         let success = verification_ok && plan_ok;
         let partial = success && failed_tool_calls > 0;
 
+        let audit = CompletionAudit::build(
+            &files,
+            &commands,
+            verification.as_ref(),
+            plan.as_ref(),
+            success,
+            &remaining,
+        );
         FinalReport {
             goal: goal.to_string(),
             turns,
@@ -159,7 +281,21 @@ impl FinalReport {
             git,
             usage,
             success,
+            audit,
         }
+    }
+
+    /// Recompute the audit after the report was amended (for example by a
+    /// mode requirement or a self-review finding).
+    pub fn refresh_audit(&mut self) {
+        self.audit = CompletionAudit::build(
+            &self.files,
+            &self.commands,
+            self.verification.as_ref(),
+            self.plan.as_ref(),
+            self.success,
+            &self.remaining,
+        );
     }
 
     /// Human-readable report. This is intentionally factual: it lists what
@@ -263,6 +399,20 @@ impl FinalReport {
             }
         }
 
+        out.push_str(&format!(
+            "Completion: {} ({})\n",
+            self.audit.verdict,
+            self.audit
+                .evidence
+                .iter()
+                .map(|item| format!("{} {}", if item.ok { "✓" } else { "·" }, item.kind))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ));
+        for item in &self.audit.evidence {
+            out.push_str(&format!("  {}: {}\n", item.kind, item.detail));
+        }
+
         if !self.success {
             out.push_str("Result: incomplete — see remaining issues above.\n");
         } else if self.partial {
@@ -301,6 +451,104 @@ mod tests {
             at: "2026-01-01T00:00:00Z".into(),
             task_id: Some("t1".into()),
         }
+    }
+
+    #[test]
+    fn the_audit_reports_verified_work_only_with_passing_checks() {
+        let verification = VerificationReport {
+            ok: true,
+            skipped: false,
+            commands: vec![CommandOutcome {
+                cancelled: false,
+                truncated: false,
+                command: "cargo test".into(),
+                ok: true,
+                exit: Some(0),
+                output: "ok".into(),
+                duration_ms: 10,
+                timed_out: false,
+            }],
+            at: "2026-01-01T00:00:00Z".into(),
+        };
+        let report = FinalReport::build(
+            "fix it",
+            2,
+            3,
+            0,
+            &[change("src/lib.rs", "modified")],
+            vec![],
+            Some(verification),
+            None,
+            None,
+            Usage::default(),
+        );
+        assert_eq!(report.audit.verdict, "verified");
+        assert!(report.audit.is_verified());
+        assert!(report.render().contains("Completion: verified"));
+    }
+
+    #[test]
+    fn the_audit_calls_unchecked_changes_unverified() {
+        let report = FinalReport::build(
+            "fix it",
+            2,
+            3,
+            0,
+            &[change("src/lib.rs", "modified")],
+            vec![],
+            None,
+            None,
+            None,
+            Usage::default(),
+        );
+        assert_eq!(report.audit.verdict, "unverified");
+        assert!(report
+            .audit
+            .evidence
+            .iter()
+            .any(|item| item.kind == "verification" && !item.ok));
+    }
+
+    #[test]
+    fn the_audit_reports_a_read_only_answer_as_reported() {
+        let report = FinalReport::build(
+            "where is auth implemented?",
+            1,
+            2,
+            0,
+            &[],
+            vec![],
+            None,
+            None,
+            None,
+            Usage::default(),
+        );
+        assert_eq!(report.audit.verdict, "reported");
+        assert!(report.audit.missing.is_empty());
+    }
+
+    #[test]
+    fn the_audit_becomes_incomplete_when_the_report_is_amended() {
+        let mut report = FinalReport::build(
+            "fix it",
+            2,
+            3,
+            0,
+            &[change("src/lib.rs", "modified")],
+            vec![],
+            None,
+            None,
+            None,
+            Usage::default(),
+        );
+        assert_eq!(report.audit.verdict, "unverified");
+        report.success = false;
+        report
+            .remaining
+            .push("mode `debug` requires passing checks".into());
+        report.refresh_audit();
+        assert_eq!(report.audit.verdict, "incomplete");
+        assert_eq!(report.audit.missing.len(), 1);
     }
 
     #[test]

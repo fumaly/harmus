@@ -1048,6 +1048,10 @@ impl History {
 /// Inputs for the status line.
 pub struct StatusInfo<'a> {
     pub model: &'a str,
+    /// Active development mode, when one has been reported.
+    pub mode: Option<&'a str>,
+    /// Active execution strategy, when one has been reported.
+    pub strategy: Option<&'a str>,
     pub context_percent: f64,
     pub input_tokens: u64,
     pub output_tokens: u64,
@@ -1071,6 +1075,12 @@ pub fn status_line(info: &StatusInfo<'_>) -> String {
         "{} · {} · ctx {:.0}%",
         state, info.model, info.context_percent
     );
+    if let Some(mode) = info.mode {
+        line.push_str(&format!(" · mode {mode}"));
+    }
+    if let Some(strategy) = info.strategy {
+        line.push_str(&format!(" · {strategy}"));
+    }
     if info.input_tokens > 0 || info.output_tokens > 0 {
         line.push_str(&format!(
             " · {} in / {} out",
@@ -1179,6 +1189,8 @@ mod tests {
     #[test]
     fn status_line_reports_usage_and_state() {
         let line = status_line(&StatusInfo {
+            mode: None,
+            strategy: None,
             model: "anthropic/claude",
             context_percent: 42.4,
             input_tokens: 1200,
@@ -1196,8 +1208,28 @@ mod tests {
     }
 
     #[test]
+    fn status_line_shows_mode_and_strategy() {
+        let line = status_line(&StatusInfo {
+            mode: Some("debug"),
+            strategy: Some("verify-first"),
+            model: "mock/echo",
+            context_percent: 1.0,
+            input_tokens: 0,
+            output_tokens: 0,
+            running: false,
+            spinner: "⠙",
+            activity: None,
+            plan: None,
+        });
+        assert!(line.contains("mode debug"), "{line}");
+        assert!(line.contains("verify-first"), "{line}");
+    }
+
+    #[test]
     fn status_line_shows_the_active_tool() {
         let line = status_line(&StatusInfo {
+            mode: None,
+            strategy: None,
             model: "mock/echo",
             context_percent: 1.0,
             input_tokens: 0,

@@ -130,9 +130,13 @@ written in TypeScript on Bun executes inside a Rust agent loop.
 
 One `session.send` request:
 
+0. the mode is resolved to a `ModePolicy` (`mode.rs`) and a strategy is chosen
+   (`strategy.rs`) from the request, the mode, and the index; both are reported
+   as events so the caller can show them;
 1. the user message is persisted to `.harmus/sessions/<id>.jsonl`;
 2. the system prompt is assembled (identity, environment, `.harmusignore`
-   patterns, every context file with its role, plugin tool list);
+   patterns, every context file with its role, plugin tool list, mode
+   instructions, strategy directive);
 3. the provider streams a response, and text deltas become events;
 4. tool calls execute sequentially (built-in in Rust, plugin tools via the
    callback above); results return as tool-result blocks;
@@ -155,7 +159,27 @@ One `session.send` request:
    invalidate the verification, so a corrective edit forces the checks to
    run again; the CLI never reports an unverified change as verified;
 10. the turn ends with a completion report: goal, files, commands,
-    verification, plan, and remaining issues.
+    verification, plan, remaining issues, and a `CompletionAudit` whose verdict
+    (`verified`, `unverified`, `reported`, `incomplete`) comes from that
+    evidence rather than from the model's claim.
+
+Mode enforcement happens in two places, deliberately: the tool list sent to the
+provider excludes what the mode forbids, and every tool call is checked again
+before it runs. A model that asks for a forbidden tool gets an actionable error
+naming the mode and the available tools instead of a silent no-op. Write scopes
+(`none`, `testsOnly`, `all`) are checked in addition to the workspace boundary,
+so a mode can never widen where files may be written.
+
+If the run stalls (repeated tool failure, a failed verification, an unfinished
+plan), `strategy::escalate` may switch to a stronger strategy, up to
+`strategy.maxEscalations`. The switch is recorded and reported; it is not a
+silent retry.
+
+Repository answers (`answer.rs`) share the index with the agent's `project` and
+`find_symbol` tools. A question is classified (where/dependents/tests/impact/
+call-flow), resolved to identifiers, answered from index symbols and the import
+graph, and — when a name has no declaration — from a bounded source scan. Every
+citation is located by reading the file, so a line number is never fabricated.
 
 Planning mode uses the same provider without tools: the goal goes in, a
 JSON plan comes out, and the plan is stored on the session. `update_plan`
@@ -354,6 +378,21 @@ on glibc 2.39.
 `.harmus/checkpoints/<session>/`, outside the transcript.
 Older transcripts remain readable because every new record type is
 additive.
+
+Branching (`session::branch_session`) writes a new transcript: a fresh header
+with its own id and a `parent`/`branchedFrom` back-reference, the source's
+records in order, and a trailing `branch` record. The source file is only read,
+never rewritten, and a test compares its bytes before and after. Because the
+added fields are additive, a v1.0.0 build can still read a branched session.
+
+## RPC dispatch and ordering
+
+`rpc.rs` handles each request on its own thread, so replies can arrive in any
+order and two requests in one batch may execute concurrently. Clients must not
+depend on the order of independent calls: branch a session and list sessions in
+separate exchanges, or wait for the first reply. This is documented rather than
+changed because serialising the protocol would alter latency for every caller;
+the integration tests in `crates/harmus-core/tests/` show the pattern.
 
 `harmus sessions` lists, shows, searches, resumes, renames, and deletes
 transcripts. Resuming loads the recorded messages and plan, restores the

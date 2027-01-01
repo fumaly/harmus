@@ -32,6 +32,7 @@ cd crates && cargo build
 | Format Rust | `cd crates && cargo fmt --all` |
 | Lint Rust | `cd crates && cargo clippy --all-targets -- -D warnings` |
 | Test TypeScript | `bun test` |
+| Benchmark | `bash scripts/bench-v11.sh` (`HARMUS_BASE=<v1.0.0 tree>` to compare) |
 | Run without installing | `bun packages/harmus/src/bin.ts ask "<task>" --model mock/echo` |
 | Check environment | `bun packages/harmus/src/bin.ts doctor` |
 | Inspect tasks/skills/memory | `bun packages/harmus/src/bin.ts tasks\|skills\|memory` |
@@ -92,6 +93,11 @@ Use `--model mock/echo` for offline testing. Never require a real API key or net
 | Looking for | Go to |
 | --- | --- |
 | Built-in tools (read, write, edit, bash, glob, grep, ls) | `crates/harmus-core` |
+| Development modes, write scopes, tool allowlists | `crates/harmus-core/src/mode.rs` |
+| Execution strategies, signals, escalation | `crates/harmus-core/src/strategy.rs` |
+| Repository answers with file:line citations | `crates/harmus-core/src/answer.rs` |
+| Completion verdict from evidence | `crates/harmus-core/src/report.rs` |
+| Benchmarks | `scripts/bench-v11.sh`, `crates/harmus-core/examples/bench.rs` |
 | Task graph, dependencies, retries, recovery | `crates/harmus-core/src/plan.rs` |
 | Orchestration, budgets, conflicts | `crates/harmus-core/src/orchestrator.rs` |
 | Agent roles and delegation | `crates/harmus-core/src/subagent.rs` |

@@ -9,6 +9,7 @@
 //! Harmus is a Fumaly project.
 
 pub mod agent;
+pub mod answer;
 pub mod artifacts;
 pub mod checkpoint;
 pub mod compact;
@@ -24,6 +25,7 @@ pub mod index;
 pub mod integration;
 pub mod mcp;
 pub mod memory;
+pub mod mode;
 pub mod orchestrator;
 pub mod patch;
 pub mod plan;
@@ -38,6 +40,7 @@ pub mod rpc;
 pub mod security;
 pub mod session;
 pub mod skills;
+pub mod strategy;
 pub mod subagent;
 pub mod symbols;
 pub mod system;
