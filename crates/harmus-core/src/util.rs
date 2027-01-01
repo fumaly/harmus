@@ -6,15 +6,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// A short, sortable, unique-enough id: UTC timestamp + counter + pid mix.
+/// A short, collision-resistant id: UTC timestamp + counter + pid mix.
 pub fn short_id() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
+        .map(|d| d.as_nanos() as u64)
         .unwrap_or(0);
     let count = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let pid = std::process::id() as u128;
-    let mix = nanos ^ ((count as u128) << 48) ^ pid;
+    let pid = std::process::id() as u64;
+    let mut mix = nanos ^ count.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (pid << 32);
+    mix ^= mix >> 33;
+    mix = mix.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+    mix ^= mix >> 33;
+    mix = mix.wrapping_mul(0xC4CE_B9FE_1A85_EC53);
+    mix ^= mix >> 33;
     format!("{mix:016x}")[..12].to_string()
 }
 
@@ -288,9 +293,8 @@ mod tests {
 
     #[test]
     fn ids_are_unique() {
-        let a = short_id();
-        let b = short_id();
-        assert_ne!(a, b);
+        let ids: std::collections::HashSet<_> = (0..10_000).map(|_| short_id()).collect();
+        assert_eq!(ids.len(), 10_000);
     }
 
     #[test]
