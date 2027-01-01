@@ -12,7 +12,7 @@ runtimes.
 - [Models](docs/models.md)
 - [Plugins](docs/plugins.md)
 - [Context files](docs/context-files.md)
-- [Release notes 1.1.0 (withdrawn)](docs/releases/v1.1.0.md) · [audit](docs/releases/v1.1.0-audit.md)
+- [Release notes 1.1.1](docs/releases/v1.1.1.md) · [1.1.0 (withdrawn)](docs/releases/v1.1.0.md) · [audit](docs/releases/v1.1.0-audit.md)
 
 [![CI](https://github.com/fumaly/harmus/actions/workflows/ci.yml/badge.svg)](https://github.com/fumaly/harmus/actions/workflows/ci.yml)
 [![Release](https://github.com/fumaly/harmus/actions/workflows/release.yml/badge.svg)](https://github.com/fumaly/harmus/actions/workflows/release.yml)

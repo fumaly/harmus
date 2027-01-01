@@ -4,8 +4,8 @@
 #   scripts/check-version.sh
 #
 # VERSION is the single source of truth. This checks the copies that cannot read
-# it at run time: the Cargo workspace, the TypeScript packages, and the docs
-# that state the current release.
+# it at run time: the Cargo workspace, the TypeScript packages, the runtime
+# version constants, and the workspace dependency that pins the SDK.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -30,6 +30,15 @@ check "crates/Cargo.toml [workspace.package]" \
 for pkg in packages/harmus/package.json packages/harmus-plugin-sdk/package.json; do
         check "$pkg" "$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['version'])" "$pkg")"
 done
+
+check "packages/harmus/src/version.ts" \
+        "$(sed -n 's/^export const VERSION = "\(.*\)";/\1/p' packages/harmus/src/version.ts)"
+
+check "packages/harmus-plugin-sdk/src/version.ts" \
+        "$(sed -n 's/^export const SDK_VERSION = "\(.*\)";/\1/p' packages/harmus-plugin-sdk/src/version.ts)"
+
+check "packages/harmus/package.json SDK dependency" \
+        "$(python3 -c "import json;print(json.load(open('packages/harmus/package.json'))['dependencies']['@fumaly/harmus-plugin-sdk'])" | sed 's/^workspace://')"
 
 # crates/harmus-core reports crate::VERSION from env!("CARGO_PKG_VERSION"), which
 # Cargo takes from the workspace manifest, so it follows automatically.
