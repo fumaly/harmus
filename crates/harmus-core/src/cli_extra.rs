@@ -1189,8 +1189,8 @@ pub fn cmd_update(args: &[String]) -> i32 {
             "  --json               machine-readable report",
             "",
             "Package-manager installations are updated through their owner",
-            "(npm, Bun, pnpm, Yarn, Homebrew). Nix and Docker installations are",
-            "never modified in place; the correct commands are printed instead.",
+            "(npm, Bun, pnpm, Yarn, Homebrew). Nix installations are never",
+            "modified in place; the correct commands are printed instead.",
         ];
         println!("{}", help.join("\n"));
         return 0;

@@ -12,7 +12,7 @@ runtimes.
 - [Models](docs/models.md)
 - [Plugins](docs/plugins.md)
 - [Context files](docs/context-files.md)
-- [Release notes 1.1.0](docs/releases/v1.1.0.md) · [audit](docs/releases/v1.1.0-audit.md)
+- [Release notes 1.1.0 (withdrawn)](docs/releases/v1.1.0.md) · [audit](docs/releases/v1.1.0-audit.md)
 
 [![CI](https://github.com/fumaly/harmus/actions/workflows/ci.yml/badge.svg)](https://github.com/fumaly/harmus/actions/workflows/ci.yml)
 [![Release](https://github.com/fumaly/harmus/actions/workflows/release.yml/badge.svg)](https://github.com/fumaly/harmus/actions/workflows/release.yml)
@@ -20,7 +20,7 @@ runtimes.
 
 ## Install
 
-The installers, npm, Homebrew, and Docker install the same prebuilt archive:
+The installers, npm, and Homebrew install the same prebuilt archive:
 the `harmus` launcher, the `harmus-core` engine, `harmus-tui` on Linux and
 macOS, the bundled CLI, and the Bun runtime it needs. You do not need Rust or
 Bun installed. The Nix package builds the tagged source instead.
@@ -37,9 +37,6 @@ yarn global add harmus
 
 # Homebrew (formulae live in fumaly/homebrew-tap)
 brew install fumaly/tap/harmus
-
-# Docker
-docker run --rm -it -v "$PWD:/workspace" ghcr.io/fumaly/harmus:latest
 
 # Nix
 nix run github:fumaly/harmus
@@ -60,8 +57,7 @@ harmus doctor           # environment, install source, update channel
 ```
 
 More detail: [installation](docs/installation.md), [updates](docs/updates.md),
-[distribution](docs/distribution.md), [Docker](docs/docker.md), and
-[Nix](docs/nix.md).
+[distribution](docs/distribution.md), and [Nix](docs/nix.md).
 
 <details>
 <summary>Build from source</summary>

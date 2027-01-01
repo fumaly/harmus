@@ -4,7 +4,7 @@
 //! Shared by `harmus update` and the TUI's `/update` command, so both report
 //! the same facts and take the same path. Nothing here installs anything
 //! without the caller passing `approve`, and nothing writes into a tree owned
-//! by Homebrew, Nix, Docker, or a JavaScript package manager.
+//! by Homebrew, Nix, or a JavaScript package manager.
 
 pub mod apply;
 pub mod archive;
@@ -276,9 +276,6 @@ fn action_for(
                 }
             }
         }
-        InstallSource::Docker => Action::Instructions {
-            hint: "This process runs inside an immutable container image. Update on the host:\n  docker pull ghcr.io/fumaly/harmus:latest\nthen start a new container. Harmus does not modify a running image.".to_string(),
-        },
         InstallSource::Manual | InstallSource::Unknown => Action::Instructions {
             hint: format!(
                 "This installation is not managed by a package manager Harmus can update.\nDownload the archive for your platform from\n  https://github.com/{}/releases\nand replace the binaries in the directory that holds harmus-core.\n`harmus update --yes` replaces them in place and needs no elevated rights.",
@@ -606,10 +603,6 @@ mod tests {
     fn immutable_installations_get_instructions_not_commands() {
         assert!(matches!(
             action_for(InstallSource::Nix, true, true, false),
-            Action::Instructions { .. }
-        ));
-        assert!(matches!(
-            action_for(InstallSource::Docker, true, true, false),
             Action::Instructions { .. }
         ));
         assert!(matches!(

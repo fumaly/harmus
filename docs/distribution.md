@@ -8,10 +8,10 @@ channel gets it.
 Everything comes from the release archives built by
 `.github/workflows/release.yml` and `scripts/build-dist.sh`. The npm packages,
 the Homebrew formula in
-[`fumaly/homebrew-tap`](https://github.com/fumaly/homebrew-tap), the Docker
-image, and the official installers all install that same archive. Nothing is
-rebuilt per channel, so a Homebrew user and an npm user run the same binaries.
-The Nix package builds the tagged source with its own toolchain.
+[`fumaly/homebrew-tap`](https://github.com/fumaly/homebrew-tap), and the
+official installers all install that same archive. Nothing is rebuilt per
+channel, so a Homebrew user and an npm user run the same binaries. The Nix
+package builds the tagged source with its own toolchain.
 
 ## Targets
 
@@ -26,7 +26,7 @@ Only targets that build and pass their own smoke test are published. The
 pipeline cannot ship a partial set, because the `release` job needs every
 `verify-archive` job.
 
-There is no musl build. Alpine users run the Docker image or build from source.
+There is no musl build. Alpine users build from source.
 
 Linux binaries link against the glibc of the machine that builds them, so run
 `scripts/build-dist.sh --target linux-x64` inside `ubuntu:20.04` when the
@@ -108,7 +108,6 @@ it:
 ```sh
 python3 -m http.server 8765 --directory dist &
 HARMUS_RELEASE_BASE=http://127.0.0.1:8765 HARMUS_HOME=/tmp/harmus sh install.sh
-docker build --build-arg HARMUS_RELEASE_BASE=http://host.docker.internal:8765 .
 ```
 
 ## Publishing
@@ -123,9 +122,6 @@ docker build --build-arg HARMUS_RELEASE_BASE=http://host.docker.internal:8765 .
    attestations, writes the release notes from `CHANGELOG.md`, and publishes the
    GitHub release.
 7. `npm` publishes the platform packages, then `harmus`, with `--provenance`.
-8. `docker` builds and pushes `ghcr.io/fumaly/harmus` for `linux/amd64` and
-   `linux/arm64` with tags `1.0.0`, `1.0`, `1`, and `latest`, then scans the
-   image and fails on fixable CRITICAL or HIGH findings.
 
 Homebrew is not a job in this pipeline. The tap repository
 [`fumaly/homebrew-tap`](https://github.com/fumaly/homebrew-tap) owns its
@@ -134,7 +130,7 @@ release, so a Harmus release never has to write to a second repository.
 
 CI permissions are least-privilege: `contents: read` at the top level, and
 write access only in the jobs that need it (`contents: write` for the release,
-`packages: write` for GHCR, `id-token: write` for provenance and npm).
+`id-token: write` for provenance and npm).
 
 ## Release metadata in the product
 
@@ -143,5 +139,5 @@ write access only in the jobs that need it (`contents: write` for the release,
   time) exposes it to TypeScript, and `scripts/build-npm.sh` writes it into
   every `package.json`.
 - `harmus --version`, `harmus version`, `harmus-core version`, `harmus-tui
-  version`, the TUI header, and the Docker OCI labels report the same string.
+  version`, and the TUI header report the same string.
 - `harmus-manifest.json` inside each archive records what produced it.

@@ -1,7 +1,7 @@
 # Installing Harmus
 
-Each release is one verified build per platform. The installers, npm,
-Homebrew, and Docker install the same archive:
+Each release is one verified build per platform. The installers, npm, and
+Homebrew install the same archive:
 
 ```
 bin/harmus            launcher; starts the CLI with the bundled Bun runtime
@@ -29,8 +29,8 @@ The Nix package builds the tagged source instead.
 | `macos-arm64` | `harmus-v1.0.0-macos-arm64.tar.gz` | Apple Silicon, macOS 12+ |
 | `windows-x64` | `harmus-v1.0.0-windows-x64.zip` | CLI only; no TUI |
 
-There are no musl (Alpine) or Intel macOS builds. On Alpine, use the Docker
-image or build from source. On an Intel Mac, build from source.
+There are no musl (Alpine) or Intel macOS builds. On Alpine or an Intel Mac,
+build from source.
 
 ## npm, Bun, pnpm, and Yarn
 
@@ -86,19 +86,7 @@ is no build step and no Bun dependency. `harmus update` recognises a Homebrew
 prefix, refuses to touch it, and prints `brew upgrade harmus`.
 
 If `brew install` cannot find the formula, the tap has not published one for
-the current release yet. Use npm, the installer, or Docker in the meantime.
-
-## Docker
-
-```sh
-docker run --rm -it \
-  -v "$PWD:/workspace" \
-  -v harmus-data:/home/harmus/.harmus \
-  -w /workspace \
-  ghcr.io/fumaly/harmus:latest
-```
-
-See [docker.md](docker.md) for headless use, credentials, and upgrades.
+the current release yet. Use npm or the installer in the meantime.
 
 ## Nix
 
@@ -184,8 +172,8 @@ update channel, and it tells you what to fix.
 
 | Symptom | Fix |
 | --- | --- |
-| `harmus: no binaries are published for linux/riscv64` | Your platform has no build; use the Docker image or build from source |
-| `libc.so.6: version 'GLIBC_2.39' not found` | Your distribution is older than the archive's glibc floor (2.31). Use a newer distribution, the Docker image, or a source build |
+| `harmus: no binaries are published for linux/riscv64` | Your platform has no build; build from source |
+| `libc.so.6: version 'GLIBC_2.39' not found` | Your distribution is older than the archive's glibc floor (2.31). Use a newer distribution or a source build |
 | `the optional package harmus-linux-x64 is missing` | Optional dependencies were skipped; install the platform package explicitly |
 | `harmus-tui` refuses to start | The TUI needs an interactive terminal; `ask`, `review`, and `verify` work without one |
 | Update says "managed outside the updater" | The tree is a source checkout or packager build; update it the way it was installed |

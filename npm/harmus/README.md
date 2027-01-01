@@ -10,8 +10,8 @@ harmus --version
 
 The binaries for your platform arrive through an optional dependency
 (`harmus-linux-x64`, `harmus-macos-arm64`, and so on), so no Rust or Bun
-toolchain is needed. The same release is published as archives, a Nix flake,
-and a Docker image. Homebrew formulae come from the separate
+toolchain is needed. The same release is published as archives and a Nix
+flake. Homebrew formulae come from the separate
 [fumaly/homebrew-tap](https://github.com/fumaly/homebrew-tap) tap.
 
 - Install guide: https://github.com/fumaly/harmus/blob/main/docs/installation.md

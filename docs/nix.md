@@ -51,7 +51,7 @@ using `rustPlatform.buildRustPackage`:
   populated.
 
 Because the package compiles the tagged source, it produces its own binary
-rather than the release archive that npm, Homebrew, and Docker install. The
+rather than the release archive that npm and Homebrew install. The
 version and commit are the same and the derivation is hash-verified, but the
 artifact is not byte-identical to the archive. That is deliberate: a source
 derivation from a fixed input is what Nix can cache and audit, and it needs no

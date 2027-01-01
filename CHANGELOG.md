@@ -18,7 +18,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   and Yarn, so Bun installs the locally built platform package instead of
   resolving the published one from the registry.
 
+### Removed
+
+- Docker distribution. The `Dockerfile`, `docker-compose.yaml`, the GHCR image
+  publish job, and the Docker install source are gone. The supported channels
+  are the archive installers, npm, Homebrew, and Nix.
+
 ## [1.1.0] - 2027-01-01
+
+> **Withdrawn.** The published npm packages lost their executable bits, so
+> `npm install -g harmus@1.1.0` and `bun add -g harmus@1.1.0` cannot start.
+> The GitHub release and tag were removed. Use 1.0.0 until a fixed release is
+> available.
 
 Development modes with enforced write scopes, adaptive execution strategies, an
 evidence-based completion verdict, grounded repository answers, session
