@@ -185,6 +185,15 @@ export async function cmdSessions(args: string[]): Promise<number> {
                         return 0;
                 }
 
+                if (action === "branch") {
+                        const name = flag(args, "--name");
+                        const result = await bridge.request("session.branch", { cwd, id, name });
+                        console.log(green(`✓ branched ${id} → ${result.sessionId}`));
+                        if (result.name) console.log(dim(`  name: ${result.name}`));
+                        console.log(dim(`  resume: harmus sessions resume ${result.sessionId}`));
+                        return 0;
+                }
+
                 if (action === "stats") {
                         const result = await bridge.request("session.list", { cwd });
                         const sessions: SessionSummary[] = result.sessions ?? [];
@@ -214,7 +223,9 @@ export async function cmdSessions(args: string[]): Promise<number> {
                 }
 
                 console.error(`harmus sessions: unknown action ${action}`);
-                console.error("  use: list, show <id>, search <query>, rename <id> <name>, delete <id>, stats <id>, resume <id> [prompt]");
+                console.error(
+                        "  use: list, show <id>, search <query>, rename <id> <name>, branch <id> [--name <name>], delete <id>, stats <id>, resume <id> [prompt]",
+                );
                 return 2;
         } catch (e) {
                 console.error(`${red("harmus:")} ${String(e)}`);

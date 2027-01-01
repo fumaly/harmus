@@ -432,6 +432,31 @@ fn handle_request(state: &Arc<RpcState>, method: &str, params: &Value) -> Result
                 })),
             }
         }
+        "modes.list" => {
+            let cwd = cwd_of(params);
+            let config = Config::load(&cwd);
+            let active = crate::mode::ModePolicy::from_config(&config)?;
+            let modes: Vec<Value> = crate::mode::Mode::ALL
+                .iter()
+                .map(|mode| {
+                    let policy = crate::mode::ModePolicy::resolve(*mode, &config);
+                    let mut value = policy.to_json();
+                    if let Value::Object(ref mut map) = value {
+                        map.insert("active".into(), json!(*mode == active.mode));
+                    }
+                    value
+                })
+                .collect();
+            Ok(json!({
+                "active": active.mode.as_str(),
+                "modes": modes,
+                "strategy": match config.strategy.force {
+                    Some(forced) => forced.as_str(),
+                    None if config.strategy.auto => "adaptive",
+                    None => "planned",
+                },
+            }))
+        }
         "tools.list" => {
             let tools: Vec<Value> = crate::tools::builtin_tools()
                 .iter()
@@ -586,6 +611,16 @@ fn handle_request(state: &Arc<RpcState>, method: &str, params: &Value) -> Result
                 },
                 "checkpoints": config.checkpoints,
                 "turnTimeout": config.turn_timeout_secs,
+                "mode": crate::mode::ModePolicy::from_config(&config)
+                    .map(|policy| policy.to_json())
+                    .unwrap_or_else(|error| json!({ "error": error })),
+                "strategy": {
+                    "auto": config.strategy.auto,
+                    "force": config.strategy.force.map(|s| s.as_str()),
+                    "allowOrchestration": config.strategy.allow_orchestration,
+                    "researchReads": config.strategy.research_reads,
+                    "maxEscalations": config.strategy.max_escalations,
+                },
                 "projectRoot": config.project_root.to_string_lossy(),
                 "providers": providers,
             }))
@@ -695,6 +730,38 @@ fn handle_request(state: &Arc<RpcState>, method: &str, params: &Value) -> Result
                 "session": session_json(&session),
             }))
         }
+        "session.branch" => {
+            let cwd = cwd_of(params);
+            let config = Config::load(&cwd);
+            let id = param_str(params, "id").ok_or("session.branch: missing `id`")?;
+            let summary = crate::session::branch_session(
+                &config.project_root,
+                id,
+                param_str(params, "name"),
+            )?;
+            Ok(json!({
+                "sessionId": summary.id,
+                "path": summary.path.to_string_lossy(),
+                "name": summary.name,
+                "parent": id,
+                "model": summary.model,
+            }))
+        }
+        "repo.answer" => {
+            let cwd = cwd_of(params);
+            let config = Config::load(&cwd);
+            let question =
+                param_str(params, "question").ok_or("repo.answer: missing `question`")?;
+            let answer = crate::answer::answer_located(
+                &config.project_root,
+                question,
+                config.index.max_files,
+            );
+            Ok(json!({
+                "answer": answer,
+                "rendered": answer.render(),
+            }))
+        }
         "session.send" => {
             let session_id = param_str(params, "sessionId")
                 .ok_or("session.send: missing sessionId")?
@@ -719,6 +786,32 @@ fn handle_request(state: &Arc<RpcState>, method: &str, params: &Value) -> Result
                 }
                 if let Some(turns) = params.get("maxTurns").and_then(Value::as_u64) {
                     config.max_turns = (turns as u32).max(1);
+                }
+                if let Some(mode) = param_str(params, "mode") {
+                    let parsed = crate::mode::Mode::parse(mode).ok_or_else(|| {
+                        format!(
+                            "unknown mode `{mode}`; valid modes are: {}",
+                            crate::mode::Mode::ALL
+                                .iter()
+                                .map(|m| m.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    })?;
+                    config.mode = Some(parsed.as_str().to_string());
+                }
+                if let Some(strategy) = param_str(params, "strategy") {
+                    let parsed = crate::strategy::Strategy::parse(strategy).ok_or_else(|| {
+                        format!(
+                            "unknown strategy `{strategy}`; valid strategies are: {}",
+                            crate::strategy::Strategy::ALL
+                                .iter()
+                                .map(|s| s.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    })?;
+                    config.strategy.force = Some(parsed);
                 }
                 let mut external = external_specs()
                     .lock()

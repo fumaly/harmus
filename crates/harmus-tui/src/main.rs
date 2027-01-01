@@ -93,6 +93,10 @@ struct Ui {
     scroll_total: Rc<Cell<usize>>,
     /// Rendered rows, reused across scroll steps until the transcript changes.
     rows_cache: Rc<RefCell<Option<RowCache>>>,
+    /// Development mode reported by the last turn.
+    mode: Rc<RefCell<Option<String>>>,
+    /// Execution strategy reported by the last turn.
+    strategy: Rc<RefCell<Option<String>>>,
 }
 
 struct RowCache {
@@ -385,7 +389,36 @@ impl Ui {
             scroll_top: Rc::new(Cell::new(0)),
             scroll_total: Rc::new(Cell::new(0)),
             rows_cache: Rc::new(RefCell::new(None)),
+            mode: Rc::new(RefCell::new(None)),
+            strategy: Rc::new(RefCell::new(None)),
         }
+    }
+
+    /// Record the mode the agent reported for this turn.
+    fn set_mode(&self, mode: &str) {
+        let mut current = self.mode.borrow_mut();
+        if current.as_deref() != Some(mode) {
+            *current = Some(mode.to_string());
+            drop(current);
+            self.dirty.set(true);
+        }
+    }
+
+    fn mode(&self) -> Option<String> {
+        self.mode.borrow().clone()
+    }
+
+    fn set_strategy(&self, strategy: &str) {
+        let mut current = self.strategy.borrow_mut();
+        if current.as_deref() != Some(strategy) {
+            *current = Some(strategy.to_string());
+            drop(current);
+            self.dirty.set(true);
+        }
+    }
+
+    fn strategy(&self) -> Option<String> {
+        self.strategy.borrow().clone()
     }
 
     fn push(&self, entry: Entry) {
@@ -1094,10 +1127,19 @@ fn start_turn(app: &App, st: &AppState, text: String) {
     spawn_turn(
         st.tx.clone(),
         st.session.borrow().clone(),
-        st.config.clone(),
+        turn_config(st),
         text,
     );
     schedule(app, st);
+}
+
+/// Configuration for the next turn, with the mode the user selected.
+fn turn_config(st: &AppState) -> Config {
+    let mut config = st.config.clone();
+    if let Some(mode) = st.ui.mode() {
+        config.mode = Some(mode);
+    }
+    config
 }
 
 fn schedule(app: &App, st: &AppState) {
@@ -1537,6 +1579,23 @@ fn apply_event(st: &AppState, event: AgentEvent) {
                     .push(Entry::new(EntryKind::Verification { ok }, "", summary));
             }
         }
+        AgentEvent::Mode { mode, .. } => {
+            st.ui.set_mode(&mode);
+        }
+        AgentEvent::Strategy {
+            strategy,
+            reason,
+            escalated,
+            ..
+        } => {
+            let prefix = if escalated {
+                "strategy changed"
+            } else {
+                "strategy"
+            };
+            st.ui.set_strategy(&strategy);
+            st.ui.notice(format!("{prefix}: {strategy} — {reason}"));
+        }
         AgentEvent::Notice { text } => st.ui.notice(text),
         AgentEvent::Subagent {
             role,
@@ -1642,6 +1701,9 @@ fn handle_command(cx: &mut Cx<'_>, st: &AppState, line: String) {
         "/help" => {
             for text in [
                 "/model [id] — show or switch the model",
+                "/mode [name] — show or switch the development mode",
+                "/answer <question> — grounded answer with file:line citations",
+                "/branch [name] — fork this session and continue on the branch",
                 "/plan [goal] — show the plan, or produce one without changing files",
                 "/tasks — show the task graph and agent assignments",
                 "/pause · /continue — hold or continue task scheduling",
@@ -1697,6 +1759,72 @@ fn handle_command(cx: &mut Cx<'_>, st: &AppState, line: String) {
                     }
                     Err(error) => st.ui.error(format!("model switch failed: {error}")),
                 }
+            }
+        }
+        "/mode" => {
+            let want = rest.trim();
+            if want.is_empty() {
+                let current = st
+                    .ui
+                    .mode()
+                    .or_else(|| st.config.mode.clone())
+                    .unwrap_or_else(|| "coding".to_string());
+                let mut lines = vec![format!("current mode: {current}")];
+                for mode in harmus_core::mode::Mode::ALL {
+                    lines.push(format!("  {:<10} {}", mode.as_str(), mode.description()));
+                }
+                lines.push("usage: /mode <name>".to_string());
+                st.ui.info(lines.join("\n"));
+            } else {
+                match harmus_core::mode::Mode::parse(want) {
+                    Some(mode) => {
+                        st.ui.set_mode(mode.as_str());
+                        st.ui.info(format!(
+                            "mode set to {} — {}",
+                            mode.as_str(),
+                            mode.description()
+                        ));
+                        update_status(st, Instant::now(), true);
+                    }
+                    None => st.ui.error(format!(
+                        "unknown mode `{want}`; valid modes: {}",
+                        harmus_core::mode::Mode::ALL
+                            .iter()
+                            .map(|m| m.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )),
+                }
+            }
+        }
+        "/answer" => {
+            let question = rest.trim();
+            if question.is_empty() {
+                st.ui
+                    .error("usage: /answer <question> — e.g. /answer where is auth implemented?");
+            } else {
+                // The scan is bounded (index + at most 4,000 file reads), so it
+                // stays in the millisecond range and does not need a worker.
+                let answer = harmus_core::answer::answer_located(
+                    &st.config.project_root,
+                    question,
+                    st.config.index.max_files,
+                );
+                st.ui.info(answer.render());
+            }
+        }
+        "/branch" => {
+            let session = st.session.borrow().clone();
+            let name = rest.trim();
+            let name = (!name.is_empty()).then_some(name);
+            match harmus_core::session::branch_session(&st.config.project_root, &session.id, name) {
+                Ok(branch) => {
+                    let id = branch.id.clone();
+                    st.ui.info(format!(
+                        "branched into {id}\ncontinue there with: harmus-tui --resume {id}"
+                    ));
+                }
+                Err(error) => st.ui.error(format!("cannot branch: {error}")),
             }
         }
         "/pause" => {
@@ -1890,7 +2018,7 @@ fn handle_command(cx: &mut Cx<'_>, st: &AppState, line: String) {
                 spawn_plan(
                     st.tx.clone(),
                     st.session.borrow().clone(),
-                    st.config.clone(),
+                    turn_config(st),
                     goal,
                 );
                 schedule(cx.app(), st);
@@ -2220,11 +2348,7 @@ fn handle_command(cx: &mut Cx<'_>, st: &AppState, line: String) {
             } else {
                 st.ui.running.set(true);
                 st.ui.set_activity(Some("reviewing".into()));
-                spawn_review(
-                    st.tx.clone(),
-                    st.config.clone(),
-                    st.session.borrow().clone(),
-                );
+                spawn_review(st.tx.clone(), turn_config(st), st.session.borrow().clone());
                 schedule(cx.app(), st);
             }
         }
@@ -2974,8 +3098,12 @@ fn update_status(st: &AppState, now: Instant, force: bool) {
         st.ui.activity.borrow().clone()
     };
     let spinner = SPINNER[st.ui.spinner.get() % SPINNER.len()];
+    let mode = st.ui.mode();
+    let strategy = st.ui.strategy();
     let line = status_line(&StatusInfo {
         model: &model,
+        mode: mode.as_deref(),
+        strategy: strategy.as_deref(),
         context_percent: tokens as f64 / current.context_window().max(1) as f64 * 100.0,
         input_tokens: usage.input_tokens,
         output_tokens: usage.output_tokens,

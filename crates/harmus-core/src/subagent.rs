@@ -565,6 +565,7 @@ pub fn run_with_budget(
         },
         scope: budget.scope.clone().or_else(|| ctx.scope.clone()),
         external: ctx.external.clone(),
+        policy: None,
     };
 
     let files_before = changed_paths(ctx);

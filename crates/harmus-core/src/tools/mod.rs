@@ -100,6 +100,8 @@ pub struct ToolCtx {
     pub scope: Option<Arc<FileScope>>,
     /// Specs and executor for external (MCP) tools, when configured.
     pub external: Option<Arc<ExternalTools>>,
+    /// Development-mode policy enforced on writes and shell commands.
+    pub policy: Option<Arc<crate::mode::ModePolicy>>,
 }
 
 /// External tool specs plus a way to execute them by name.
@@ -127,6 +129,7 @@ impl ToolCtx {
             session: None,
             scope: None,
             external: None,
+            policy: None,
         }
     }
 
@@ -142,6 +145,12 @@ impl ToolCtx {
 
     pub fn with_external(mut self, external: Arc<ExternalTools>) -> ToolCtx {
         self.external = Some(external);
+        self
+    }
+
+    /// Enforce a development-mode policy on writes and shell commands.
+    pub fn with_policy(mut self, policy: Arc<crate::mode::ModePolicy>) -> ToolCtx {
+        self.policy = Some(policy);
         self
     }
 
@@ -172,6 +181,30 @@ impl ToolCtx {
     /// Refuse to overwrite a file with uncommitted changes the session has
     /// not read. `force` is the model's explicit override.
     pub fn ensure_write_allowed(&self, path: &Path, force: bool) -> Result<(), String> {
+        // The development mode is a hard boundary: `force` overrides the
+        // concurrent-edit protection, never the mode.
+        if let Some(policy) = &self.policy {
+            let rel = workspace_relative(&self.root, path);
+            policy.check_write(&rel)?;
+            if let Some(session) = &self.session {
+                if policy.read_before_write > 0 {
+                    let read = session.read_count();
+                    if read < policy.read_before_write {
+                        return Err(format!(
+                            "mode `{}` requires reading at least {} file(s) before the first write ({read} read so far). Read the code you are about to change first.",
+                            policy.mode.as_str(),
+                            policy.read_before_write
+                        ));
+                    }
+                }
+                if policy.require_command_before_write && session.commands_run() == 0 {
+                    return Err(format!(
+                        "mode `{}` requires observing the current behaviour with a command before the first write. Run the failing test or the reproduction first.",
+                        policy.mode.as_str()
+                    ));
+                }
+            }
+        }
         if force {
             return Ok(());
         }

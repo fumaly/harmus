@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync, chmodSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdTui } from "../src/cli/tui.ts";
-import { providerKeyEnv } from "../src/cli/doctor.ts";
+import { cmdDoctor, providerKeyEnv } from "../src/cli/doctor.ts";
 import {
 	checkPermissionUsage,
 	discoverPlugins,
@@ -280,6 +280,37 @@ describe("doctor helpers", () => {
 		expect(providerKeyEnv("openrouter")).toBe("OPENROUTER_API_KEY");
 		expect(providerKeyEnv("ollama")).toBeNull();
 	});
+});
+
+describe("doctor report", () => {
+        test("forwards --report and --redact-paths to the core", async () => {
+                const dir = mkdtempSync(join(tmpdir(), "harmus-doctor-"));
+                const argvFile = join(dir, "argv.txt");
+                const fake = join(dir, "harmus-core");
+                writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' "$@" > ${argvFile}\nexit 0\n`);
+                chmodSync(fake, 0o755);
+                const oldBin = process.env.HARMUS_BIN_DIR;
+                process.env.HARMUS_BIN_DIR = dir;
+                const logged: string[] = [];
+                const realLog = console.log;
+                console.log = (line?: unknown) => {
+                        logged.push(String(line ?? ""));
+                };
+                try {
+                        const report = join(dir, "report.txt");
+                        await cmdDoctor(["--report", report, "--redact-paths"]);
+                        const argv = readFileSync(argvFile, "utf8");
+                        expect(argv).toContain("doctor-report");
+                        expect(argv).toContain(report);
+                        expect(argv).toContain("--redact-paths");
+                        expect(logged.join("\n")).toContain("report");
+                } finally {
+                        console.log = realLog;
+                        if (oldBin === undefined) delete process.env.HARMUS_BIN_DIR;
+                        else process.env.HARMUS_BIN_DIR = oldBin;
+                        rmSync(dir, { recursive: true, force: true });
+                }
+        });
 });
 
 describe("TUI launcher", () => {

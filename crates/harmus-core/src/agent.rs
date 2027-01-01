@@ -102,6 +102,18 @@ pub enum AgentEvent {
         status: String,
         summary: String,
     },
+    /// The development mode and the policy it enforces.
+    Mode {
+        mode: String,
+        policy: Value,
+    },
+    /// The adaptive execution strategy for this request.
+    Strategy {
+        strategy: String,
+        reason: String,
+        escalated: bool,
+        signals: Value,
+    },
     Notice {
         text: String,
     },
@@ -203,6 +215,21 @@ impl AgentEvent {
                 "taskId": task_id,
                 "status": status,
                 "summary": summary,
+            }),
+            AgentEvent::Mode { mode, policy } => {
+                json!({ "type": "mode", "mode": mode, "policy": policy })
+            }
+            AgentEvent::Strategy {
+                strategy,
+                reason,
+                escalated,
+                signals,
+            } => json!({
+                "type": "strategy",
+                "strategy": strategy,
+                "reason": reason,
+                "escalated": escalated,
+                "signals": signals,
             }),
             AgentEvent::Notice { text } => json!({ "type": "notice", "text": text }),
         }
@@ -369,12 +396,39 @@ fn run_loop(
     goal: &str,
     hooks: &mut AgentHooks,
 ) -> Result<TurnOutcome, String> {
-    let builtin: Vec<Box<dyn Tool>> = builtin_tools();
+    // Resolve the development mode first: it decides which tools exist and
+    // which writes are allowed for this whole request.
+    let policy = Arc::new(crate::mode::ModePolicy::from_config(config)?);
+    (hooks.emit)(AgentEvent::Mode {
+        mode: policy.mode.as_str().to_string(),
+        policy: policy.to_json(),
+    });
+
+    let builtin: Vec<Box<dyn Tool>> = builtin_tools()
+        .into_iter()
+        .filter(|tool| policy.allows_tool(tool.name()))
+        .collect();
+    let offered_external: Vec<ExternalTool> = external_tools
+        .iter()
+        .filter(|tool| policy.allows_external(&tool.spec.name))
+        .cloned()
+        .collect();
     let mut specs: Vec<ToolSpec> = builtin.iter().map(|t| t.spec()).collect();
-    specs.extend(external_tools.iter().map(|t| t.spec.clone()));
-    if config.subagents.enabled {
+    specs.extend(offered_external.iter().map(|t| t.spec.clone()));
+    if config.subagents.enabled && policy.allows_tool("delegate") {
         specs.push(delegate_spec());
     }
+
+    // Pick how to execute this request, and report why.
+    let decision = crate::strategy::choose(goal, policy.mode, config, &session.root);
+    let mut strategy = decision.strategy;
+    let mut escalations: u32 = 0;
+    (hooks.emit)(AgentEvent::Strategy {
+        strategy: strategy.as_str().to_string(),
+        reason: decision.reason.clone(),
+        escalated: false,
+        signals: serde_json::to_value(&decision.signals).unwrap_or(Value::Null),
+    });
 
     session.cancel.store(false, Ordering::Relaxed);
     session.set_checkpoints(config.checkpoints);
@@ -409,9 +463,35 @@ fn run_loop(
         session: Some(Arc::clone(session)),
         scope: None,
         external: None,
+        policy: Some(Arc::clone(&policy)),
     };
 
     let changes_at_start = session.changes().len();
+
+    if strategy == crate::strategy::Strategy::Orchestrated {
+        if let Some(outcome) = run_orchestrated(
+            session,
+            provider,
+            config,
+            &offered_external,
+            goal,
+            hooks,
+            changes_at_start,
+        )? {
+            if let Some(guard) = task_guard.take() {
+                guard.complete();
+            }
+            return Ok(outcome);
+        }
+        strategy = crate::strategy::Strategy::Planned;
+        (hooks.emit)(AgentEvent::Strategy {
+            strategy: strategy.as_str().to_string(),
+            reason: "orchestration is unavailable; planning instead".into(),
+            escalated: true,
+            signals: Value::Null,
+        });
+    }
+
     let mut outcome = TurnOutcome::default();
     let mut turn: u32 = 0;
     let mut call_counts: HashMap<String, u32> = HashMap::new();
@@ -424,6 +504,7 @@ fn run_loop(
     let mut recent_calls: Vec<String> = Vec::new();
     let mut commands: Vec<CommandRecord> = Vec::new();
     let mut delegations: u32 = 0;
+    let mut baseline_ran = false;
     let started_at = Instant::now();
     let summarizer = summarization_provider(config, session);
 
@@ -473,7 +554,14 @@ fn run_loop(
             }
         }
 
-        let system = effective_system(session);
+        let system = effective_system(
+            session,
+            &format!(
+                "{}\n{}",
+                policy.directive(),
+                strategy.directive(config.strategy.research_reads)
+            ),
+        );
         // Snapshot the history before the request: holding the messages lock
         // across the provider call blocks every reader for the whole stream,
         // which freezes a UI that reports token usage.
@@ -575,8 +663,11 @@ fn run_loop(
                 );
             }
 
-            // Self-verification before reporting completion.
-            let should_verify = config.verify.auto && verification_rounds < 2;
+            // Self-verification before reporting completion. A mode that
+            // requires evidence verifies even when automatic verification is
+            // switched off.
+            let should_verify =
+                (config.verify.auto || policy.require_verification) && verification_rounds < 2;
             if should_verify {
                 if let Some(report) = verify_if_needed(session, config, changes_at_start) {
                     (hooks.emit)(AgentEvent::Verification {
@@ -593,6 +684,13 @@ fn run_loop(
                         (hooks.emit)(AgentEvent::Notice {
                             text: "verification failed — asking the model to fix it".into(),
                         });
+                        escalate(
+                            &mut strategy,
+                            crate::strategy::Trigger::VerificationFailed,
+                            &mut escalations,
+                            config,
+                            hooks,
+                        );
                         (hooks.emit)(AgentEvent::TurnEnd { turn });
                         continue;
                     }
@@ -623,6 +721,20 @@ fn run_loop(
                 }
             }
 
+            // Modes that require a plan cannot be reported complete without
+            // one. Ask once for the plan, then record it as missing.
+            if policy.require_plan && session.plan().is_none() && plan_nudges < MAX_PLAN_NUDGES {
+                plan_nudges += 1;
+                session.push_message(Message::user_text(
+                    "[harmus] This mode requires a plan before the task is complete. Record the work with the `update_plan` tool: concrete steps, the files each step touches, and the risks. Then continue.",
+                ));
+                (hooks.emit)(AgentEvent::Notice {
+                    text: "mode requires a plan — asking the model to record one".into(),
+                });
+                (hooks.emit)(AgentEvent::TurnEnd { turn });
+                continue;
+            }
+
             // A plan with unfinished work means the task is not done. Nudge a
             // bounded number of times; if the model still stops, the final
             // report lists the unfinished steps instead of claiming success.
@@ -645,6 +757,13 @@ fn run_loop(
                     (hooks.emit)(AgentEvent::Notice {
                         text: "plan has unfinished steps — asking the model to continue".into(),
                     });
+                    escalate(
+                        &mut strategy,
+                        crate::strategy::Trigger::PlanIncomplete,
+                        &mut escalations,
+                        config,
+                        hooks,
+                    );
                     (hooks.emit)(AgentEvent::TurnEnd { turn });
                     continue;
                 }
@@ -652,6 +771,7 @@ fn run_loop(
 
             (hooks.emit)(AgentEvent::TurnEnd { turn });
             finish_outcome(&mut outcome, session, goal, commands, changes_at_start);
+            apply_completion_requirements(&mut outcome, session, &policy, strategy);
             if let Some(guard) = task_guard.take() {
                 guard.complete();
             }
@@ -713,10 +833,37 @@ fn run_loop(
                 return Err(message);
             }
 
+            // Mode and strategy gates run before approval: a call that cannot
+            // run must never prompt the user.
+            let gate_error = tool_gate(&policy, strategy, config, session, call);
+            if gate_error.is_none()
+                && !baseline_ran
+                && strategy == crate::strategy::Strategy::VerifyFirst
+                && is_write_tool(&call.name)
+                && session.verification().is_none()
+            {
+                baseline_ran = true;
+                if let Some(report) = baseline_verification(session, config) {
+                    (hooks.emit)(AgentEvent::Verification {
+                        ok: report.ok,
+                        skipped: report.skipped,
+                        summary: format!("baseline: {}", report.summary_line()),
+                    });
+                    if !report.ok {
+                        (hooks.emit)(AgentEvent::Notice {
+                            text: "the checks already fail before any change; that is the baseline to fix"
+                                .into(),
+                        });
+                    }
+                }
+            }
+
             // A declined command never starts, so the UI must not announce it
             // as running. Approval comes before ToolStart for the same reason.
             let mut duration_ms = 0;
-            let mut result = if let Some(request) = crate::security::tool_approval(config, call) {
+            let mut result = if let Some(reason) = gate_error {
+                ToolResult::err(reason)
+            } else if let Some(request) = crate::security::tool_approval(config, call) {
                 let approved = hooks
                     .approve
                     .as_ref()
@@ -728,7 +875,7 @@ fn run_loop(
                         input: call.input.clone(),
                     });
                     let started = Instant::now();
-                    let result = execute_call(&builtin, external_tools, call, &ctx, hooks);
+                    let result = execute_call(&builtin, &offered_external, call, &ctx, hooks);
                     duration_ms = started.elapsed().as_millis() as u64;
                     result
                 } else if session.cancel.load(Ordering::Relaxed) {
@@ -785,6 +932,7 @@ fn run_loop(
                     .unwrap_or_default()
                     .to_string();
                 if !command.is_empty() {
+                    session.record_command();
                     commands.push(CommandRecord {
                         command,
                         source: "bash".into(),
@@ -853,6 +1001,17 @@ fn run_loop(
                 format!("{batch_failed} of {total} tool call(s) failed; continuing with recovery guidance")
             };
             (hooks.emit)(AgentEvent::Notice { text });
+            // Two failures in one request is evidence the approach is wrong,
+            // not just a bad argument. Strengthen the strategy once.
+            if outcome.failed_tool_calls >= 2 {
+                escalate(
+                    &mut strategy,
+                    crate::strategy::Trigger::RepeatedToolFailure,
+                    &mut escalations,
+                    config,
+                    hooks,
+                );
+            }
         }
 
         if reply.truncated {
@@ -1055,6 +1214,243 @@ fn repeating_period(calls: &[String]) -> Option<usize> {
     None
 }
 
+/// Tools that change files; the strategy gates use this list.
+fn is_write_tool(name: &str) -> bool {
+    matches!(name, "write" | "edit" | "apply_patch")
+}
+
+/// Refuse a tool call the mode or strategy does not permit. The message tells
+/// the model exactly what to do instead, so the refusal is recoverable.
+fn tool_gate(
+    policy: &crate::mode::ModePolicy,
+    strategy: crate::strategy::Strategy,
+    config: &Config,
+    session: &Session,
+    call: &ToolCall,
+) -> Option<String> {
+    if !policy.allows_tool(&call.name)
+        && !call.name.starts_with("mcp_")
+        && crate::tools::is_builtin(&call.name)
+    {
+        return Some(format!(
+            "`{}` is not available in mode `{}`. Available tools: {}. Switch mode with `--mode coding` or `/mode coding` if this is the wrong mode.",
+            call.name,
+            policy.mode.as_str(),
+            policy.tool_names().join(", ")
+        ));
+    }
+    if strategy == crate::strategy::Strategy::ResearchFirst && is_write_tool(&call.name) {
+        let needed = config.strategy.research_reads;
+        let read = session.read_count();
+        if read < needed {
+            return Some(format!(
+                "research-first: read at least {needed} relevant file(s) before writing ({read} read so far). Use `read`, `grep`, or `find_symbol` to inspect the code you are about to change."
+            ));
+        }
+    }
+    None
+}
+
+/// Move to a stronger strategy after a failure. Bounded by
+/// `strategy.maxEscalations`; the switch is reported, never silent.
+fn escalate(
+    strategy: &mut crate::strategy::Strategy,
+    trigger: crate::strategy::Trigger,
+    escalations: &mut u32,
+    config: &Config,
+    hooks: &mut AgentHooks,
+) {
+    if *escalations >= config.strategy.max_escalations {
+        return;
+    }
+    let Some(next) = crate::strategy::escalate(*strategy, trigger) else {
+        return;
+    };
+    *escalations += 1;
+    *strategy = next;
+    (hooks.emit)(AgentEvent::Strategy {
+        strategy: next.as_str().to_string(),
+        reason: format!("escalated after {}", trigger.as_str()),
+        escalated: true,
+        signals: Value::Null,
+    });
+    (hooks.emit)(AgentEvent::Notice {
+        text: format!(
+            "switching execution strategy to `{}` after {}",
+            next.as_str(),
+            trigger.as_str().replace('-', " ")
+        ),
+    });
+}
+
+/// Run the project checks before any change, so a later failure can be
+/// attributed to the change. Evidence is recorded; the session's current
+/// verification state is left alone.
+fn baseline_verification(
+    session: &Session,
+    config: &Config,
+) -> Option<crate::verify::VerificationReport> {
+    let profile = crate::verify::detect(&session.root, &config.verify);
+    let mut commands = profile.verify_commands.clone();
+    for command in &profile.test_commands {
+        if !commands.contains(command) {
+            commands.push(command.clone());
+        }
+    }
+    if commands.is_empty() {
+        return None;
+    }
+    let plan = crate::verify::CheckPlan {
+        commands,
+        skipped: Vec::new(),
+        reason: "baseline before changes".into(),
+    };
+    let report = crate::verify::run_check_plan(
+        &plan,
+        &session.cwd,
+        &session.cancel,
+        std::time::Duration::from_secs(config.verify.timeout_secs.clamp(10, 86_400)),
+    );
+    let attempt = session
+        .latest_evidence()
+        .map(|evidence| evidence.attempt + 1)
+        .unwrap_or(1);
+    let evidence = crate::evidence::VerificationEvidence::from_report(
+        &session.id,
+        &report,
+        Some(&plan),
+        &[],
+        attempt,
+    );
+    if let Err(error) = session.record_evidence(&evidence) {
+        eprintln!("# baseline evidence was not saved: {error}");
+    }
+    Some(report)
+}
+
+/// Modes and strategies that demand evidence cannot be reported as a success
+/// without it. The report says what is missing instead of claiming success.
+fn apply_completion_requirements(
+    outcome: &mut TurnOutcome,
+    session: &Session,
+    policy: &crate::mode::ModePolicy,
+    strategy: crate::strategy::Strategy,
+) {
+    let Some(report) = outcome.report.as_mut() else {
+        return;
+    };
+    let changed = !session.changes().is_empty();
+    let verified = session
+        .verification()
+        .map(|report| report.ok && !report.skipped)
+        .unwrap_or(false);
+    if changed
+        && (policy.require_verification || strategy == crate::strategy::Strategy::VerifyFirst)
+        && !verified
+    {
+        let detail = match session.verification() {
+            Some(report) if report.skipped => {
+                format!("checks were skipped: {}", report.summary_line())
+            }
+            Some(_) => "the last verification did not pass".to_string(),
+            None => "no checks ran".to_string(),
+        };
+        report.success = false;
+        report.partial = true;
+        report.remaining.push(format!(
+            "mode `{}` requires passing checks before the task is complete ({detail})",
+            policy.mode.as_str()
+        ));
+    }
+    if policy.require_plan && session.plan().is_none() {
+        report.success = false;
+        report.partial = true;
+        report.remaining.push(format!(
+            "mode `{}` requires a plan; none was recorded",
+            policy.mode.as_str()
+        ));
+    }
+    report.refresh_audit();
+}
+
+/// Execute the request as a task graph with the orchestrator. Returns `None`
+/// when orchestration is not available, so the caller can fall back to a
+/// single-agent plan.
+fn run_orchestrated(
+    session: &Arc<Session>,
+    provider: &dyn crate::providers::Provider,
+    config: &Config,
+    external: &[ExternalTool],
+    goal: &str,
+    hooks: &mut AgentHooks,
+    changes_at_start: usize,
+) -> Result<Option<TurnOutcome>, String> {
+    if !config.subagents.enabled {
+        (hooks.emit)(AgentEvent::Notice {
+            text: "orchestrated strategy needs subagents.enabled; planning and running single-agent instead"
+                .into(),
+        });
+        return Ok(None);
+    }
+    if !external.is_empty() {
+        (hooks.emit)(AgentEvent::Notice {
+            text: "plugin and MCP tools are not offered to orchestrated agents in this release; a single-agent run keeps them"
+                .into(),
+        });
+    }
+    let mut plan = match session.plan() {
+        Some(plan) if !plan.steps.is_empty() => plan,
+        _ => run_planning_turn(session, provider, config, goal, hooks)?,
+    };
+    let settings = crate::orchestrator::OrchestratorSettings::from_config(config);
+    let report = {
+        let approve_fn = hooks.approve.as_ref().map(|approve| {
+            let approve = approve.as_ref();
+            move |request: &ApprovalRequest| approve(request)
+        });
+        let approve = approve_fn
+            .as_ref()
+            .map(|f| f as &(dyn Fn(&ApprovalRequest) -> bool));
+        let mut emit = |event: crate::orchestrator::TaskEvent| {
+            (hooks.emit)(event.to_agent_event());
+        };
+        crate::orchestrator::run_plan(
+            session, config, &mut plan, provider, settings, approve, &mut emit,
+        )
+    };
+    (hooks.emit)(AgentEvent::Notice {
+        text: format!("orchestration finished: {}", report.summary_line()),
+    });
+    let mut outcome = TurnOutcome {
+        turns: 1,
+        usage: report.usage,
+        ..Default::default()
+    };
+    finish_outcome(&mut outcome, session, goal, Vec::new(), changes_at_start);
+    if let Some(final_report) = outcome.report.as_mut() {
+        for problem in &report.validation {
+            final_report
+                .remaining
+                .push(format!("orchestration: {problem}"));
+        }
+        for task in &report.tasks {
+            if task.status == crate::plan::StepStatus::Failed.as_str() {
+                final_report.remaining.push(format!(
+                    "task `{}` failed: {}",
+                    task.task_id,
+                    crate::util::truncate_str(&task.summary.replace('\n', " "), 200)
+                ));
+            }
+        }
+        if report.failed() > 0 || !report.validation.is_empty() {
+            final_report.success = false;
+            final_report.partial = true;
+        }
+        final_report.refresh_audit();
+    }
+    Ok(Some(outcome))
+}
+
 fn execute_call(
     builtin: &[Box<dyn Tool>],
     external_tools: &[ExternalTool],
@@ -1171,8 +1567,13 @@ pub fn normalize_history(messages: &[Message]) -> Vec<Message> {
 
 /// The system prompt for a request: the session prompt plus the persistent
 /// task summary and the current plan.
-fn effective_system(session: &Session) -> String {
+fn effective_system(session: &Session, extra: &str) -> String {
     let mut system = session.system_prompt.clone();
+    if !extra.trim().is_empty() {
+        system.push_str("\n\n");
+        system.push_str(extra.trim_end());
+        system.push('\n');
+    }
     if let Some(summary) = session.task_summary() {
         system.push_str("\n\n## Task summary\n\n");
         system.push_str(&summary);
@@ -1325,6 +1726,7 @@ fn finish_outcome(
         }
         report.success = false;
     }
+    report.refresh_audit();
     outcome.report = Some(report);
 }
 
@@ -2091,7 +2493,7 @@ mod tests {
                 ..Default::default()
             }],
         ));
-        let system = effective_system(&session);
+        let system = effective_system(&session, "");
         assert!(system.contains("Current plan"));
         assert!(system.contains("update_plan"));
         std::fs::remove_dir_all(&dir).unwrap();
@@ -2218,6 +2620,269 @@ mod tests {
         .unwrap();
         assert_eq!(outcome.tool_calls, 1);
         assert!(outcome.text.contains("read it"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn tool_result_texts(session: &Session) -> Vec<String> {
+        session
+            .messages()
+            .iter()
+            .flat_map(|message| message.content.iter())
+            .filter_map(|block| match block {
+                ContentBlock::ToolResult { content, .. } => Some(content.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn capture_events() -> (Arc<Mutex<Vec<Value>>>, AgentHooks) {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&events);
+        let mut hooks = AgentHooks::noop();
+        hooks.emit = Box::new(move |event: AgentEvent| {
+            sink.lock().unwrap().push(event.to_json());
+        });
+        (events, hooks)
+    }
+
+    fn events_of(events: &Arc<Mutex<Vec<Value>>>, kind: &str) -> Vec<Value> {
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| event["type"] == kind)
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn review_mode_refuses_to_write_files() {
+        let (dir, session) = session();
+        let provider = ScriptedProvider::new(vec![
+            tool_turn("write", json!({"path": "notes.txt", "content": "hello"})),
+            text_turn("reviewed"),
+        ]);
+        let mut config = Config {
+            mode: Some("review".into()),
+            ..Default::default()
+        };
+        config.verify.auto = false;
+        let (events, mut hooks) = capture_events();
+        let outcome =
+            run_turn(&session, &provider, &config, &[], "review this", &mut hooks).unwrap();
+
+        assert!(!dir.join("notes.txt").exists(), "review mode wrote a file");
+        let results = tool_result_texts(&session);
+        assert!(
+            results
+                .iter()
+                .any(|text| text.contains("not available in mode `review`")),
+            "expected a mode refusal, got {results:?}"
+        );
+        let modes = events_of(&events, "mode");
+        assert_eq!(modes[0]["mode"], "review");
+        assert_eq!(modes[0]["policy"]["writes"], "none");
+        assert_eq!(outcome.failed_tool_calls, 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn test_mode_only_writes_test_files() {
+        let (dir, session) = session();
+        let provider = ScriptedProvider::new(vec![
+            tool_turn(
+                "write",
+                json!({"path": "src/lib.rs", "content": "fn main() {}"}),
+            ),
+            text_turn("done"),
+        ]);
+        let mut config = Config {
+            mode: Some("test".into()),
+            ..Default::default()
+        };
+        config.verify.auto = false;
+        let mut hooks = AgentHooks::noop();
+        let _ = run_turn(&session, &provider, &config, &[], "add a test", &mut hooks).unwrap();
+
+        assert!(!dir.join("src/lib.rs").exists());
+        let results = tool_result_texts(&session);
+        assert!(
+            results
+                .iter()
+                .any(|text| text.contains("only writes test files")),
+            "expected a test-only refusal, got {results:?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn debug_mode_requires_a_command_before_the_first_edit() {
+        let (dir, session) = session();
+        std::fs::write(dir.join("bug.rs"), "fn broken() {}\n").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            tool_turn("read", json!({"path": "bug.rs"})),
+            tool_turn(
+                "edit",
+                json!({"path": "bug.rs", "old_string": "broken", "new_string": "fixed"}),
+            ),
+            text_turn("done"),
+        ]);
+        let mut config = Config {
+            mode: Some("debug".into()),
+            ..Default::default()
+        };
+        config.verify.auto = false;
+        let mut hooks = AgentHooks::noop();
+        let _ = run_turn(&session, &provider, &config, &[], "fix the bug", &mut hooks).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(dir.join("bug.rs")).unwrap(),
+            "fn broken() {}\n",
+            "debug mode edited before observing the failure"
+        );
+        let results = tool_result_texts(&session);
+        assert!(
+            results
+                .iter()
+                .any(|text| text.contains("requires observing the current behaviour")),
+            "expected a reproduction gate, got {results:?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn research_first_blocks_writes_until_the_code_is_read() {
+        let (dir, session) = session();
+        std::fs::write(dir.join("mod.rs"), "fn run() {}\n").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            tool_turn("write", json!({"path": "new.rs", "content": "fn x() {}"})),
+            text_turn("done"),
+        ]);
+        let mut config = Config {
+            mode: Some("coding".into()),
+            ..Default::default()
+        };
+        config.verify.auto = false;
+        config.strategy.force = Some(crate::strategy::Strategy::ResearchFirst);
+        config.strategy.research_reads = 1;
+        let mut hooks = AgentHooks::noop();
+        let _ = run_turn(
+            &session,
+            &provider,
+            &config,
+            &[],
+            "change something",
+            &mut hooks,
+        )
+        .unwrap();
+
+        assert!(!dir.join("new.rs").exists());
+        let results = tool_result_texts(&session);
+        assert!(
+            results
+                .iter()
+                .any(|text| text.contains("research-first: read at least 1")),
+            "expected a research gate, got {results:?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn architect_mode_does_not_claim_success_without_a_plan() {
+        let (dir, session) = session();
+        let provider = ScriptedProvider::new(vec![text_turn("the plan is to add a cache")]);
+        let mut config = Config {
+            mode: Some("architect".into()),
+            ..Default::default()
+        };
+        config.verify.auto = false;
+        let mut hooks = AgentHooks::noop();
+        let outcome = run_turn(
+            &session,
+            &provider,
+            &config,
+            &[],
+            "design a cache",
+            &mut hooks,
+        )
+        .unwrap();
+        let report = outcome.report.expect("a final report");
+        assert!(!report.success);
+        assert!(report
+            .remaining
+            .iter()
+            .any(|item| item.contains("requires a plan")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_strategy_is_reported_and_escalates_after_repeated_failures() {
+        let (dir, session) = session();
+        let provider = ScriptedProvider::new(vec![
+            AssistantTurn {
+                truncated: false,
+                text: String::new(),
+                tool_calls: vec![
+                    ToolCall {
+                        id: "a".into(),
+                        name: "read".into(),
+                        input: json!({"path": "missing-a.txt"}),
+                        parse_error: None,
+                    },
+                    ToolCall {
+                        id: "b".into(),
+                        name: "read".into(),
+                        input: json!({"path": "missing-b.txt"}),
+                        parse_error: None,
+                    },
+                ],
+                usage: Usage {
+                    input_tokens: 1,
+                    output_tokens: 1,
+                },
+            },
+            text_turn("I could not read those files"),
+        ]);
+        let mut config = Config::default();
+        config.verify.auto = false;
+        let (events, mut hooks) = capture_events();
+        let _ = run_turn(
+            &session,
+            &provider,
+            &config,
+            &[],
+            "rename a helper",
+            &mut hooks,
+        )
+        .unwrap();
+
+        let strategies = events_of(&events, "strategy");
+        assert_eq!(strategies[0]["strategy"], "direct");
+        assert_eq!(strategies[0]["escalated"], false);
+        let escalated = strategies
+            .iter()
+            .find(|event| event["escalated"] == true)
+            .expect("an escalated strategy event");
+        assert_eq!(escalated["strategy"], "research-first");
+        assert!(escalated["reason"]
+            .as_str()
+            .unwrap()
+            .contains("repeated-tool-failure"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_unknown_mode_fails_the_turn_with_an_actionable_error() {
+        let (dir, session) = session();
+        let provider = ScriptedProvider::new(vec![text_turn("hi")]);
+        let config = Config {
+            mode: Some("vibes".into()),
+            ..Default::default()
+        };
+        let mut hooks = AgentHooks::noop();
+        let error = run_turn(&session, &provider, &config, &[], "hello", &mut hooks).unwrap_err();
+        assert!(error.contains("unknown mode `vibes`"));
+        assert!(error.contains("coding"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

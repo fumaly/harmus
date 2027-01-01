@@ -43,13 +43,21 @@ function firstLine(value: unknown, fallback: string): string {
 export async function cmdDoctor(args: string[] = []): Promise<number> {
         if (args.includes("--help") || args.includes("-h")) {
                 console.log(
-                        "harmus doctor [--network]\n" +
+                        "harmus doctor [--network] [--report [path]] [--redact-paths]\n" +
                                 "  checks runtimes, binaries, terminal, workspace, configuration, providers, and plugins\n" +
-                                "  --network  also send one small request to the active model",
+                                "  --network       also send one small request to the active model\n" +
+                                "  --report        write a redacted report (.harmus/doctor-report.txt by default)\n" +
+                                "  --redact-paths  replace the home and project paths in the report",
                 );
                 return 0;
         }
         const network = args.includes("--network");
+        const reportIndex = args.indexOf("--report");
+        const redactPaths = args.includes("--redact-paths");
+        const reportPath =
+                reportIndex >= 0 && args[reportIndex + 1] && !args[reportIndex + 1].startsWith("-")
+                        ? args[reportIndex + 1]
+                        : undefined;
         const cwd = process.cwd();
         let failures = 0;
         const check = (label: string, ok: boolean, note = "") => {
@@ -402,6 +410,31 @@ export async function cmdDoctor(args: string[] = []): Promise<number> {
         for (const issue of plugins.issues) {
                 console.log(`  ${red("✗")} plugin      ${dim(`${issue.dir}: ${issue.errors.join("; ")}`)}`);
                 failures++;
+        }
+
+        if (reportIndex >= 0) {
+                section("Report");
+                const core = findBinary("harmus-core");
+                if (!core) {
+                        console.log(`  ${red("✗")} report      ${dim("harmus-core not found")}`);
+                        failures++;
+                } else {
+                        const reportArgs = ["doctor-report", "--cwd", cwd];
+                        if (reportPath) reportArgs.push("--report", reportPath);
+                        if (redactPaths) reportArgs.push("--redact-paths");
+                        const written = spawnSync(core, reportArgs, {
+                                encoding: "utf8",
+                                timeout: 60_000,
+                        });
+                        const ok = written.status === 0;
+                        const line = ok
+                                ? (written.stdout ?? "").split("\n")[0]
+                                : firstLine(written.stderr, "could not write the report");
+                        console.log(
+                                `  ${ok ? green("✓") : red("✗")} report      ${dim(line)}`,
+                        );
+                        if (!ok) failures++;
+                }
         }
 
         if (failures > 0) {

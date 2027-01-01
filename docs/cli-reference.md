@@ -19,7 +19,7 @@ harmus [command] [flags] [args]
 | `models [filter]` | model catalog grouped by provider; `local` subcommand filters local |
 | `init` | scaffold `harmus.md`, `.harmus/`, `.harmusignore` |
 | `context` | explain loaded markdown: roles, bytes, tokens, budget, omissions (`--render`, `--json`) |
-| `sessions` | `list`, `show <id>`, `search <query>`, `resume <id>`, `rename <id> <name>`, `delete <id>`, `stats <id>` |
+| `sessions` | `list`, `show <id>`, `search <query>`, `resume <id>`, `rename <id> <name>`, `branch <id> [--name <name>]`, `delete <id>`, `stats <id>` |
 | `plugins` | `list`, `info <name>`, `enable/disable <name>`, `validate [name]`, `config <name> [json]`, `create <name>`, `run <cmd> -- [args]` |
 | `config` | show merged config; `get <key>`; `set <key> <value> [--global]` |
 | `verify [paths…] [--repair] [--max-attempts n] [--json]` | run detected checks and tests; `--repair` runs a bounded fix loop; exits 1 on failure |
@@ -39,7 +39,9 @@ harmus [command] [flags] [args]
 | `artifacts [--session id] [--json]` | structured facts the agents reported |
 | `mcp [list] [--json]` | configured MCP servers, status, and discovered tools |
 | `autonomy [--json]` | the active autonomy level and approval policy |
-| `doctor` | environment report + offline self-test |
+| `modes [--json]` | the development modes, their write scopes and tools, and the active strategy |
+| `answer <question>` | grounded repository answer with file and line citations (`--json`) |
+| `doctor` | environment report + offline self-test; `--report [path]` writes a redacted report |
 | `version`, `help` | the obvious |
 
 ## Shared flags
@@ -61,13 +63,18 @@ harmus [command] [flags] [args]
 | `--no-verify` | skip automatic verification after file changes |
 | `--yes` / `-y` | approve shell commands without prompting |
 | `--max-turns <n>` | cap model turns for this run |
+| `--mode <name>` | development mode: `architect`, `coding`, `debug`, `review`, `research`, `refactor`, `test` |
+| `--strategy <name>` | force an execution strategy: `direct`, `planned`, `orchestrated`, `research-first`, `verify-first` |
 | `--json` | emit JSONL events plus a final result object |
 
 Verification is reported separately from model claims. A turn that changed
 files but failed its checks reports `verified: false`; a turn with no changes
 reports `verified: null`. The final result also includes a `report` object
 with the goal, changed files, commands, failed tool calls, verification, plan,
-and remaining issues. `harmus ask` exits 1 when that report is unsuccessful.
+and remaining issues, plus a `report.audit` object whose `verdict` is `verified`,
+`unverified`, `reported`, or `incomplete`. `harmus ask` exits 1 when that report
+is unsuccessful. The chosen mode and strategy are reported in the run output;
+see [modes.md](modes.md).
 
 ## Verify, evidence, and repair
 
@@ -304,11 +311,38 @@ re-parsed, and removed files are dropped. A file-budget hit marks the index
 instead of breaking the command. Deleting the file is always safe; the next
 run rebuilds it.
 
+## Modes
+
+```
+harmus modes                 # every mode: write scope, tools, requirements
+harmus modes --json          # {"active": "...", "modes": [...], "strategy": "..."}
+harmus ask "..." --mode debug
+```
+
+Modes enforce behaviour, they do not just change the prompt: `architect`,
+`review`, and `research` cannot write files, `test` may only write test files,
+`debug` must run a command before its first edit, and `debug`, `refactor`, and
+`test` must pass their checks before the task counts as complete. See
+[modes.md](modes.md).
+
+## Answer
+
+```
+harmus answer "where is authentication implemented?"
+harmus answer "which tests cover branch_session?"
+harmus answer "what could break if ModePolicy changes?" --json
+```
+
+Answers cite files and lines taken from the index and the source text, and say
+so when nothing matches. See [repository-answers.md](repository-answers.md).
+
 ## Doctor
 
 ```
 harmus doctor
 harmus doctor --network
+harmus doctor --report                 # writes .harmus/doctor-report.txt
+harmus doctor --report ~/harmus.txt --redact-paths
 ```
 
 `doctor` checks Bun and both Rust binaries (including their versions), whether
@@ -321,6 +355,13 @@ request to the active model and reports latency or the provider's error.
 The exit code is 1 when a required check fails. A missing TUI or a non-TTY
 shell is a warning, because `ask`, `verify`, `review`, and `doctor` work
 without a terminal.
+
+`doctor` also reports the active mode and strategy, index health (stale,
+missing, or partial entries, interrupted builds, quarantined files), and session
+storage. `--report` writes a plain-text report to the given path (default
+`.harmus/doctor-report.txt`); secrets are redacted with the same rules the trace
+writer uses, and `--redact-paths` replaces the home and project paths with
+placeholders. The report is written locally and never uploaded.
 
 ## Models
 
@@ -412,7 +453,10 @@ harmus-core git [status|diff|summary] [--cwd dir]
 harmus-core models [--provider id]
 harmus-core tools
 harmus-core context [--cwd dir] [--render] [--json]
-harmus-core sessions [list|show|search|rename|delete] [--cwd dir]
+harmus-core sessions [list|show|search|rename|branch|delete] [--cwd dir]
+harmus-core modes [--json]
+harmus-core answer "<question>" [--json]
+harmus-core doctor-report [path] [--redact-paths]
 harmus-core doctor
 harmus-core version
 ```
@@ -441,11 +485,14 @@ Inside the TUI:
 | `Ctrl+L` | repaint the transcript |
 | `/help` | command list |
 | `/model <id>` | switch model mid-session |
+| `/mode [name]` | show or switch the development mode for this session |
+| `/answer <question>` | grounded repository answer with file:line citations |
 | `/context` | list loaded context files |
 | `/status` | session, model, token usage, context percentage |
 | `/compact` | compact the conversation now |
 | `/sessions` | list saved sessions |
 | `/resume <id>` | resume a saved session |
+| `/branch [name]` | fork the current session and continue on the branch |
 | `/summary` | show the last task report |
 | `/git` | working-tree summary |
 | `/diff [path]` | show the current diff with added/removed coloring |
@@ -463,8 +510,9 @@ Inside the TUI:
 
 The TUI stays interactive while a turn runs. The status line reports the
 current state (planning, generating, running a tool, waiting for approval,
-verifying, cancelling, ready, cancelled, failed), and the prompt keeps
-accepting input. Responses stream into a transcript viewport that follows new
+verifying, cancelling, ready, cancelled, failed), the model, the context
+percentage, the active mode, the execution strategy, token usage, and plan
+progress, and the prompt keeps accepting input. Responses stream into a transcript viewport that follows new
 output until you scroll up; while scrolled, the status line shows the visible
 row range and streaming output does not move the view. Sending a message or
 pressing End returns to the bottom. `/find` jumps to the first match, highlights

@@ -9,7 +9,9 @@
  *   harmus models [list] [--set] model catalog + selection
  *   harmus init                  scaffold .harmus/, harmus.md, .harmusignore
  *   harmus context               list loaded markdown context files
- *   harmus sessions [show <id>]  saved sessions
+ *   harmus sessions [show <id>]  saved sessions (branch <id> forks one)
+ *   harmus modes                 development modes and their policies
+ *   harmus answer "<question>"   grounded repository answers
  *   harmus plugins [create|run]  plugin management
  *   harmus config [get|set]      settings
  *   harmus tasks|workflows|skills|memory|agents|index|autonomy
@@ -28,6 +30,8 @@ import { cmdTui } from "./cli/tui.ts";
 import { cmdModels, cmdModelsLocal } from "./cli/models.ts";
 import { cmdInit } from "./cli/init.ts";
 import { cmdContext, cmdSessions } from "./cli/context.ts";
+import { cmdModes } from "./cli/modes.ts";
+import { cmdAnswer } from "./cli/answer.ts";
 import { cmdPlugins } from "./cli/plugins.ts";
 import { cmdConfig } from "./cli/config.ts";
 import { cmdDoctor } from "./cli/doctor.ts";
@@ -46,7 +50,9 @@ ${accent("COMMANDS")}
   models [filter]    list models; info <id>; test <id>; --set <id>
   init               scaffold .harmus/, harmus.md, .harmusignore
   context            list markdown context files (--render to print them)
-  sessions           list/show/search/rename/delete/stats/resume saved sessions
+  sessions           list/show/search/rename/branch/delete/stats/resume sessions
+  modes              development modes (architect, coding, debug, review, …)
+  answer <question>  grounded repository answer with file:line citations
   plugins            list/info/enable/disable/validate/config/create/run
   config             show merged settings; get <key>; set <key> <value>
   verify             run project checks; --repair drives bounded auto-repair
@@ -77,6 +83,10 @@ ${accent("ASK OPTIONS")}
   --no-verify        skip automatic verification after changes
   --yes              approve destructive commands without prompting
   --max-turns <n>    cap the agent loop for this request
+  --mode <name>      development mode: architect, coding, debug, review,
+                     research, refactor, test (default: coding)
+  --strategy <name>  force an execution strategy: direct, planned,
+                     orchestrated, research-first, verify-first
 
 ${accent("MODEL")}
   --model <id>       any command accepts --model (e.g. ollama/llama3.3,
@@ -113,6 +123,10 @@ async function main(): Promise<number> {
                         return await cmdContext(rest);
                 case "sessions":
                         return await cmdSessions(rest);
+                case "modes":
+                        return await cmdModes(rest);
+                case "answer":
+                        return await cmdAnswer(rest);
                 case "plugins":
                         return await cmdPlugins(rest);
                 case "config":

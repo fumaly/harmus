@@ -111,6 +111,8 @@ pub struct Session {
     checkpoints: AtomicBool,
     /// Interrupted task steps recovered when the session was resumed.
     recovered_tasks: AtomicUsize,
+    /// Shell commands executed in this session (mode gates read this).
+    commands_run: AtomicUsize,
     /// Orchestration pause flag (the TUI sets and clears it).
     paused: AtomicBool,
     /// Total time spent paused, in milliseconds.
@@ -201,6 +203,7 @@ impl Session {
             checkpoint_error: Mutex::new(None),
             checkpoints: AtomicBool::new(true),
             recovered_tasks: AtomicUsize::new(0),
+            commands_run: AtomicUsize::new(0),
             paused: AtomicBool::new(false),
             paused_ms: std::sync::atomic::AtomicU64::new(0),
             task_cancels: Mutex::new(HashMap::new()),
@@ -263,6 +266,7 @@ impl Session {
             checkpoint_error: Mutex::new(None),
             checkpoints: AtomicBool::new(true),
             recovered_tasks: AtomicUsize::new(0),
+            commands_run: AtomicUsize::new(0),
             paused: AtomicBool::new(false),
             paused_ms: std::sync::atomic::AtomicU64::new(0),
             task_cancels: Mutex::new(HashMap::new()),
@@ -676,6 +680,21 @@ impl Session {
                 Some("the file was removed from disk since you last read or wrote it".to_string())
             }
         }
+    }
+
+    /// Distinct files read during this session.
+    pub fn read_count(&self) -> usize {
+        self.read_files.lock().unwrap().len()
+    }
+
+    /// Record that a shell command ran, for mode gates and reports.
+    pub fn record_command(&self) {
+        self.commands_run.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Shell commands executed in this session.
+    pub fn commands_run(&self) -> usize {
+        self.commands_run.load(Ordering::Relaxed)
     }
 
     pub fn was_read(&self, path: &Path) -> bool {
@@ -1160,6 +1179,83 @@ pub fn find_session(root: &Path, id_or_prefix: &str) -> Option<SessionSummary> {
 }
 
 /// Rename a saved session by appending a meta record.
+/// Copy a saved session into a new one, leaving the original untouched.
+///
+/// Branching is a file-level copy: the new transcript keeps every record of
+/// the source (messages, plan, changes, verification, tasks) but gets its own
+/// id and header, plus a `branch` record naming its origin. The source file is
+/// only read.
+pub fn branch_session(
+    root: &Path,
+    id_or_prefix: &str,
+    name: Option<&str>,
+) -> Result<SessionSummary, String> {
+    let source = find_session(root, id_or_prefix)
+        .ok_or_else(|| format!("no session matching `{id_or_prefix}`"))?;
+    let text = std::fs::read_to_string(&source.path)
+        .map_err(|e| format!("cannot read session {}: {e}", source.path.display()))?;
+    let dir = root.join(".harmus").join("sessions");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create session directory: {e}"))?;
+    let id = format!("{}-{}", crate::util::timestamp_compact(), short_id());
+    let path = dir.join(format!("{id}.jsonl"));
+
+    let mut body = String::new();
+    let mut header: Option<Value> = None;
+    for line in text.lines() {
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if value.get("type").and_then(Value::as_str) == Some("session") {
+            header = Some(value);
+            continue;
+        }
+        body.push_str(line);
+        body.push('\n');
+    }
+    let header = header.unwrap_or_else(|| serde_json::json!({}));
+    let model = header
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
+        .to_string();
+    let cwd = header
+        .get("cwd")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let source_name = header.get("name").and_then(Value::as_str);
+    let branch_name = match name {
+        Some(name) => name.trim().to_string(),
+        None => match source_name {
+            Some(name) if !name.is_empty() => format!("{name} (branch)"),
+            _ => format!("branch of {}", source.id),
+        },
+    };
+    let new_header = serde_json::json!({
+        "type": "session",
+        "id": id,
+        "createdAt": crate::util::timestamp_iso(),
+        "cwd": cwd,
+        "model": model,
+        "name": branch_name,
+        "parent": source.id,
+        "branchedFrom": source.path.to_string_lossy(),
+        "version": crate::VERSION,
+        "product": format!("{} v{}", crate::PRODUCT, crate::VERSION),
+    });
+    let record = serde_json::json!({
+        "type": "branch",
+        "from": source.id,
+        "at": crate::util::timestamp_iso(),
+    });
+    let mut out = String::new();
+    out.push_str(&format!("{new_header}\n"));
+    out.push_str(&body);
+    out.push_str(&format!("{record}\n"));
+    std::fs::write(&path, out).map_err(|e| format!("cannot write session: {e}"))?;
+    find_session(root, &id).ok_or_else(|| "the new branch could not be read back".into())
+}
+
 pub fn rename_session(
     root: &Path,
     id_or_prefix: &str,
@@ -1323,6 +1419,68 @@ mod tests {
         let loaded = load_messages(&s.path).unwrap();
         assert_eq!(loaded.len(), 1);
         assert!(matches!(&loaded[0].content[0], ContentBlock::Text { text } if text == "hello"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn branching_copies_a_session_and_leaves_the_original_intact() {
+        let root = root();
+        let s = Session::new(
+            root.clone(),
+            root.clone(),
+            "mock/echo".into(),
+            vec![],
+            "sys".into(),
+        );
+        s.persist_message(&Message::user_text("first question"));
+        s.persist_message(&Message::assistant(vec![ContentBlock::Text {
+            text: "first answer".into(),
+        }]));
+        s.add_usage(Usage {
+            input_tokens: 7,
+            output_tokens: 3,
+        });
+        let original = std::fs::read_to_string(&s.path).unwrap();
+
+        let branch = branch_session(&root, &s.id, Some("alternative")).unwrap();
+        assert_ne!(branch.id, s.id);
+        assert_eq!(branch.name.as_deref(), Some("alternative"));
+        assert_eq!(
+            std::fs::read_to_string(&s.path).unwrap(),
+            original,
+            "branching modified the source session"
+        );
+
+        let loaded = load_transcript(&branch.path).unwrap();
+        assert_eq!(loaded.id.as_deref(), Some(branch.id.as_str()));
+        assert_eq!(loaded.messages.len(), 2);
+        assert_eq!(loaded.usage.input_tokens, 7);
+        assert_eq!(loaded.model.as_deref(), Some("mock/echo"));
+        let text = std::fs::read_to_string(&branch.path).unwrap();
+        assert!(text.contains("\"type\":\"branch\""));
+        assert!(text.contains(&s.id));
+
+        // The branch is a normal session: it lists and resumes.
+        let listed = list_sessions(&root);
+        assert_eq!(listed.len(), 2);
+        let resumed = Session::resume(
+            &branch.path,
+            root.clone(),
+            root.clone(),
+            vec![],
+            "sys".into(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(resumed.messages().len(), 2);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn branching_an_unknown_session_fails_clearly() {
+        let root = root();
+        let error = branch_session(&root, "does-not-exist", None).unwrap_err();
+        assert!(error.contains("no session matching"));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

@@ -1327,3 +1327,223 @@ pub fn cmd_update(args: &[String]) -> i32 {
         }
     }
 }
+
+/// `harmus-core modes [--json]` — the development modes and what each enforces.
+pub fn cmd_modes(args: &[String]) -> i32 {
+    let cwd = cwd_arg(args);
+    let config = Config::load(&cwd);
+    let active = match harmus_core::mode::ModePolicy::from_config(&config) {
+        Ok(policy) => policy,
+        Err(error) => {
+            eprintln!("harmus-core modes: {error}");
+            return 1;
+        }
+    };
+    let policies: Vec<harmus_core::mode::ModePolicy> = harmus_core::mode::Mode::ALL
+        .iter()
+        .map(|mode| harmus_core::mode::ModePolicy::resolve(*mode, &config))
+        .collect();
+    if has_flag(args, "--json") {
+        println!(
+            "{}",
+            json!({
+                "active": active.mode.as_str(),
+                "modes": policies.iter().map(|policy| policy.to_json()).collect::<Vec<_>>(),
+            })
+        );
+        return 0;
+    }
+    println!(
+        "mode: {} (configure with --mode, HARMUS_MODE, or mode in settings)",
+        active.mode.as_str()
+    );
+    for policy in &policies {
+        let marker = if policy.mode == active.mode { "*" } else { " " };
+        println!(
+            "{marker} {:<10} writes {:<12} {}",
+            policy.mode.as_str(),
+            policy.writes.as_str(),
+            policy.mode.description()
+        );
+        println!("    tools: {}", policy.tool_names().join(", "));
+        let mut rules = Vec::new();
+        if policy.require_plan {
+            rules.push("requires a plan".to_string());
+        }
+        if policy.require_verification {
+            rules.push("requires passing checks".to_string());
+        }
+        if policy.writes.allows_any() && policy.read_before_write > 0 {
+            rules.push(format!(
+                "reads {} file(s) before writing",
+                policy.read_before_write
+            ));
+        }
+        if policy.writes.allows_any() && policy.require_command_before_write {
+            rules.push("observes the failure before editing".to_string());
+        }
+        if !policy.allow_external_tools {
+            rules.push("plugin/MCP tools off".to_string());
+        }
+        if !rules.is_empty() {
+            println!("    rules: {}", rules.join("; "));
+        }
+    }
+    0
+}
+
+/// `harmus-core answer "<question>" [--json]` — grounded repository answers.
+pub fn cmd_answer(args: &[String]) -> i32 {
+    let cwd = cwd_arg(args);
+    let config = Config::load(&cwd);
+    let question = positional(args, &["--cwd"]).join(" ");
+    if question.trim().is_empty() {
+        eprintln!("harmus-core answer: provide a question, e.g. `harmus answer \"where is auth implemented?\"`");
+        return 2;
+    }
+    let answer = harmus_core::answer::answer_located(
+        &config.project_root,
+        &question,
+        config.index.max_files,
+    );
+    if has_flag(args, "--json") {
+        println!("{}", json!(answer));
+        return 0;
+    }
+    print!("{}", answer.render());
+    0
+}
+
+/// `harmus-core doctor --report [path]` — write a redacted diagnostic report.
+///
+/// The report is written locally, never uploaded. Secrets are stripped with
+/// the same redaction rules the trace writer uses, and configured paths can be
+/// replaced with placeholders through `--redact-paths`.
+pub fn cmd_doctor_report(args: &[String]) -> i32 {
+    let cwd = cwd_arg(args);
+    let config = Config::load(&cwd);
+    let target = flag_value(args, "--report")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            config
+                .project_root
+                .join(".harmus")
+                .join("doctor-report.txt")
+        });
+    let redact_paths = has_flag(args, "--redact-paths");
+
+    let installation = harmus_core::update::detect::detect();
+    let model = config
+        .resolve_model(None)
+        .map(|resolved| resolved.id())
+        .unwrap_or_else(|_| "(not resolved)".to_string());
+    let policy = harmus_core::mode::ModePolicy::from_config(&config);
+    let diagnostics = harmus_core::index::diagnose(&config.project_root);
+    let sessions = harmus_core::session::list_sessions(&config.project_root);
+    let skills = harmus_core::skills::discover(&config.project_root);
+    let memory = harmus_core::memory::load(&config.project_root);
+
+    let mut report = String::new();
+    report.push_str("Harmus diagnostic report\n");
+    report.push_str(&format!(
+        "generated   : {}\n",
+        harmus_core::util::timestamp_iso()
+    ));
+    report.push_str(&format!("version     : {}\n", harmus_core::VERSION));
+    report.push_str(&format!("product     : {}\n", harmus_core::PRODUCT));
+    report.push_str(&format!("os          : {}\n", std::env::consts::OS));
+    report.push_str(&format!("arch        : {}\n", std::env::consts::ARCH));
+    report.push_str(&format!(
+        "install     : {} (read-only: {})\n",
+        installation.source.as_str(),
+        installation.read_only
+    ));
+    report.push_str(&format!("model       : {model}\n"));
+    report.push_str(&format!(
+        "context     : {} tokens, compact at {:.0}%\n",
+        config
+            .context_window
+            .unwrap_or(harmus_core::config::DEFAULT_CONTEXT_WINDOW),
+        config.compact_threshold * 100.0
+    ));
+    report.push_str(&format!(
+        "security    : autonomy={}, confirmBash={}, allowDestructive={}, workspaceOnly={}\n",
+        config.autonomy.as_str(),
+        config.confirm_bash,
+        config.allow_destructive,
+        !config.allow_outside_workspace
+    ));
+    match &policy {
+        Ok(policy) => {
+            report.push_str(&format!(
+                "mode        : {} (writes {})\n",
+                policy.mode.as_str(),
+                policy.writes.as_str()
+            ));
+            report.push_str(&format!(
+                "strategy    : {}\n",
+                match config.strategy.force {
+                    Some(forced) => format!("forced {}", forced.as_str()),
+                    None if config.strategy.auto => "adaptive".to_string(),
+                    None => "planned".to_string(),
+                }
+            ));
+        }
+        Err(error) => report.push_str(&format!("mode        : invalid ({error})\n")),
+    }
+    report.push_str(&format!(
+        "index       : present={}, files={}, stale={}, partial={}\n",
+        diagnostics.present,
+        diagnostics.files,
+        diagnostics.stale.len(),
+        diagnostics.partial
+    ));
+    report.push_str(&format!("sessions    : {}\n", sessions.len()));
+    report.push_str(&format!(
+        "skills      : {} found, {} active, {} error(s)\n",
+        skills.skills.len(),
+        skills.active().len(),
+        skills.errors()
+    ));
+    report.push_str(&format!("memory      : {} entries\n", memory.entries.len()));
+    report.push_str(&format!(
+        "mcp         : {} server(s) configured\n",
+        config.mcp.servers.len()
+    ));
+    if let Some(root) = harmus_core::git::repo_root(&cwd) {
+        report.push_str(&format!(
+            "git         : branch {}\n",
+            harmus_core::git::branch(&cwd).unwrap_or_else(|| "(detached)".into())
+        ));
+        let _ = root;
+    }
+
+    if redact_paths {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let project = config.project_root.to_string_lossy().to_string();
+        if !home.is_empty() {
+            report = report.replace(&home, "<home>");
+        }
+        if !project.is_empty() {
+            report = report.replace(&project, "<project>");
+        }
+    }
+    let report = harmus_core::security::redact_secrets(&report);
+    if let Some(parent) = target.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    match std::fs::write(&target, &report) {
+        Ok(()) => {
+            println!("report written to {}", target.display());
+            println!("  redacted: API keys, tokens, passwords; uploaded: never");
+            if !redact_paths {
+                println!("  tip: add --redact-paths to replace home and project paths");
+            }
+            0
+        }
+        Err(error) => {
+            eprintln!("harmus-core: cannot write report: {error}");
+            1
+        }
+    }
+}

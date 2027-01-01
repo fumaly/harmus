@@ -174,6 +174,16 @@ pub struct IndexStats {
 }
 
 impl IndexStats {
+    /// True when the build reproduced the previous index exactly, so writing
+    /// it again would only burn I/O.
+    pub fn unchanged(&self) -> bool {
+        !self.cold
+            && self.parsed == 0
+            && self.removed == 0
+            && self.failed == 0
+            && self.files_total > 0
+    }
+
     pub fn summary_line(&self) -> String {
         let mut line = format!(
             "index: {} file(s), {} parsed, {} reused, {} removed ({} ms{})",
@@ -433,7 +443,11 @@ pub fn refresh(root: &Path, force: bool, max_files: usize) -> (RepoIndex, IndexS
     }
     let _ = std::fs::write(&marker, format!("pid={}\n", std::process::id()));
     let (index, stats) = build(root, previous.as_ref(), max_files);
-    let _ = save(root, &index);
+    // A refresh that reused every entry and parsed nothing cannot change the
+    // file on disk; skipping the write keeps warm refreshes cheap.
+    if !stats.unchanged() {
+        let _ = save(root, &index);
+    }
     let _ = std::fs::remove_file(&marker);
     (index, stats)
 }

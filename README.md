@@ -6,9 +6,13 @@ runtimes.
 
 - [Architecture](docs/architecture.md)
 - [CLI reference](docs/cli-reference.md)
+- [Development modes](docs/modes.md)
+- [Repository answers](docs/repository-answers.md)
+- [Sessions](docs/sessions.md)
 - [Models](docs/models.md)
 - [Plugins](docs/plugins.md)
 - [Context files](docs/context-files.md)
+- [Release notes 1.1.0](docs/releases/v1.1.0.md) · [audit](docs/releases/v1.1.0-audit.md)
 
 [![CI](https://github.com/fumaly/harmus/actions/workflows/ci.yml/badge.svg)](https://github.com/fumaly/harmus/actions/workflows/ci.yml)
 [![Release](https://github.com/fumaly/harmus/actions/workflows/release.yml/badge.svg)](https://github.com/fumaly/harmus/actions/workflows/release.yml)
@@ -100,7 +104,23 @@ agent can change approach instead of looping. Checkpoints snapshot files before
 Harmus writes them, so agent changes can be inspected and restored without
 touching your own edits.
 
-Sessions survive restarts and can be resumed, searched, renamed, or deleted.
+You choose how a task is worked on. Development modes enforce the behaviour
+rather than renaming a prompt: `architect` investigates and plans without
+touching files, `review` and `research` are read-only, `test` may only write
+tests, `debug` must observe a failure before it edits, and `debug`, `refactor`,
+and `test` must pass their checks before the task counts as complete. On top of
+the mode, each request gets an execution strategy — direct, planned,
+orchestrated, research-first, or verify-first — chosen from the request and the
+repository, with bounded escalation when the first approach fails. A run
+reports a completion verdict built from evidence (changed files, command
+results, checks, plan state), so a partial result says it is partial.
+
+`harmus answer` answers questions about the code with file and line citations
+from the index and the source text, and says so when nothing matches.
+
+Sessions survive restarts and can be resumed, searched, renamed, branched, or
+deleted. Branching forks a transcript so you can try a second approach without
+losing the first.
 Git status and diffs are tracked before and after changes so pre-existing work
 is not overwritten silently. `harmus review` inspects changes without modifying
 files and reports findings with severity, location, reasoning, and a suggested
@@ -300,7 +320,9 @@ The Plugin Development SDK lives at
 | --- | --- |
 | `harmus` | Interactive TUI (OpenTUI) |
 | `harmus tui [--model id]` | Same, explicit; `--model` switches providers live |
-| `harmus ask\|run "task"` | One-shot request with the full loop, tools, and plugins (`--plan`, `--plan-only`, `--resume`, `--no-verify`, `--json`) |
+| `harmus ask\|run "task"` | One-shot request with the full loop, tools, and plugins (`--plan`, `--plan-only`, `--resume`, `--no-verify`, `--mode`, `--strategy`, `--json`) |
+| `harmus modes [--json]` | Development modes: write scope, tools, and requirements, plus the active strategy |
+| `harmus answer "question" [--json]` | Grounded repository answer with file and line citations |
 | `harmus plan "task"` | Produce a structured plan without modifying files |
 | `harmus verify` | Run detected checks and tests; `--repair` fixes failures within a bounded loop; exit 1 when they fail |
 | `harmus evidence [--session id] [--json]` | Latest structured verification record |
@@ -319,10 +341,10 @@ The Plugin Development SDK lives at
 | `harmus models [--set id]` | Model catalog and selection |
 | `harmus init` | Scaffold `.harmus/`, `harmus.md`, `.harmusignore` |
 | `harmus context [--render] [--json]` | Explain loaded markdown: roles, sizes, estimated tokens, budget, and omitted files |
-| `harmus sessions [list\|show\|search\|resume\|rename\|delete]` | Saved sessions and transcripts |
+| `harmus sessions [list\|show\|search\|resume\|rename\|branch\|delete]` | Saved sessions and transcripts, including forking a session |
 | `harmus plugins [list\|info\|enable\|disable\|validate\|config\|create\|run]` | Plugin management, including permission preflight |
 | `harmus config [get\|set]` | Settings (`~/.harmus/config.json`, `.harmus/settings.json`) |
-| `harmus doctor [--network]` | Environment, terminal, workspace, provider, and plugin checks plus an offline self-test; `--network` adds one real model request |
+| `harmus doctor [--network] [--report [path]]` | Environment, terminal, workspace, provider, and plugin checks plus an offline self-test; `--network` adds one real model request; `--report` writes a redacted diagnostic report |
 | `harmus version` | Print the version |
 
 Details are in [docs/cli-reference.md](docs/cli-reference.md).
