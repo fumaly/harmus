@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- The self-managed updater distribution test no longer assumes the repository
+  version is 1.0.0. Its fake installation reports a fixed version, so the
+  rollback assertions keep passing after a version bump.
+
 ## [1.1.0] - 2027-01-01
 
 Development modes with enforced write scopes, adaptive execution strategies, an

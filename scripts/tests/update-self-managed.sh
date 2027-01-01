@@ -42,7 +42,15 @@ export HARMUS_UPDATE_API="file://$ROOT/api"
 
 # --- a fake 1.0.0 installation --------------------------------------------
 mkdir -p "$PREFIX/bin" "$PREFIX/lib"
-cp "$CORE" "$PREFIX/bin/harmus-core"
+# Report a fixed 1.0.0 instead of copying $CORE: the real binary reports the
+# repository version, which would make the rollback assertions below depend on
+# whatever VERSION happens to be at the time.
+cat > "$PREFIX/bin/harmus-core" <<'SH'
+#!/bin/sh
+[ "$1" = "version" ] && echo "harmus-core 1.0.0 — Harmus v1.0.0 by Harmus" && exit 0
+exit 0
+SH
+chmod +x "$PREFIX/bin/harmus-core"
 printf 'launcher\n' > "$PREFIX/bin/harmus"
 chmod +x "$PREFIX/bin/harmus"
 printf 'cli\n' > "$PREFIX/lib/harmus.js"
