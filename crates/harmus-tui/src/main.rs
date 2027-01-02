@@ -972,6 +972,7 @@ fn run() -> opentui::Result<()> {
                     st.ui.cancel_at.set(Some(now));
                     if already && !recent {
                         check(cx, st.footer.leave());
+                        stop_connect_server();
                         cx.quit();
                     } else {
                         st.ui.set_activity(Some("cancelling".into()));
@@ -1691,11 +1692,92 @@ fn apply_event(st: &AppState, event: AgentEvent) {
     st.ui.dirty.set(true);
 }
 
+/// The `harmus connect` process started by `/connect`, killed when the TUI exits.
+static CONNECT_SERVER: Mutex<Option<std::process::Child>> = Mutex::new(None);
+
+fn connect_slot() -> std::sync::MutexGuard<'static, Option<std::process::Child>> {
+    CONNECT_SERVER.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn stop_connect_server() -> bool {
+    connect_slot()
+        .take()
+        .map(|mut child| {
+            let _ = child.kill();
+            let _ = child.wait();
+            true
+        })
+        .unwrap_or(false)
+}
+
+/// Start `harmus connect` for this session's directory and show the pairing
+/// link. The CLI does the serving; the TUI only keeps its stdin open.
+fn start_connect_server(cx: &mut Cx<'_>, st: &AppState) {
+    if connect_slot().is_some() {
+        st.ui.error("the connect server is already running; /connect stop stops it".to_string());
+        return;
+    }
+    let cli = std::env::var("HARMUS_CLI").unwrap_or_else(|_| "harmus".to_string());
+    let cwd = st.session.borrow().cwd.to_string_lossy().to_string();
+    let mut child = match std::process::Command::new(&cli)
+        .args(["connect", "--json", "--no-open", "--cwd", &cwd])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) => {
+            st.ui.error(format!(
+                "cannot start `{cli} connect`: {error} — is Harmus 1.1.2 or newer installed?"
+            ));
+            return;
+        }
+    };
+    let Some(stdout) = child.stdout.take() else {
+        st.ui.error("cannot read from the connect server".to_string());
+        return;
+    };
+    if let Some(stderr) = child.stderr.take() {
+        // Drain stderr so the child never blocks on a full pipe.
+        std::thread::spawn(move || {
+            use std::io::Read;
+            let _ = std::io::BufReader::new(stderr).read_to_end(&mut Vec::new());
+        });
+    }
+    *connect_slot() = Some(child);
+    st.ui.info("starting the connect server …".to_string());
+    let tx = st.tx.clone();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        let mut lines = std::io::BufReader::new(stdout).lines();
+        let first = match lines.next() {
+            Some(Ok(line)) => line,
+            _ => String::new(),
+        };
+        let message = match serde_json::from_str::<serde_json::Value>(&first) {
+            Ok(value) => format!(
+                "paired with app.harmus.sh\n  open:  {}\n  local: {}\nAnyone with the link can use this Harmus until it stops (/connect stop).",
+                value["appUrl"].as_str().unwrap_or("?"),
+                value["localUrl"].as_str().unwrap_or("?")
+            ),
+            Err(_) => format!("the connect server did not report a link; try `harmus connect` in a shell"),
+        };
+        let _ = tx.send(UiMsg::Notice(message));
+        for line in lines {
+            let _ = line;
+        }
+    });
+    let _ = cx;
+    schedule(cx.app(), st);
+}
+
 fn handle_command(cx: &mut Cx<'_>, st: &AppState, line: String) {
     let (cmd, rest) = line.split_once(' ').unwrap_or((line.as_str(), ""));
     match cmd {
         "/quit" | "/exit" => {
             check(cx, st.footer.leave());
+            stop_connect_server();
             cx.quit();
         }
         "/help" => {
@@ -1724,6 +1806,7 @@ fn handle_command(cx: &mut Cx<'_>, st: &AppState, line: String) {
                 "/context — list loaded markdown context files",
                 "/status — session, model, context and token usage",
                 "/sessions — recent sessions · /resume <id> to continue one",
+                "/connect — pair this machine with app.harmus.sh · /connect stop",
                 "/summary <text> — set a persistent task summary",
                 "/git — working-tree summary",
                 "/diff [path] — view changes made this session",
@@ -1737,6 +1820,20 @@ fn handle_command(cx: &mut Cx<'_>, st: &AppState, line: String) {
                 "Esc cancels a turn, clears a draft, or quits; typing keeps working during a turn",
             ] {
                 st.ui.info(text.to_string());
+            }
+        }
+        "/connect" => {
+            let argument = rest.trim();
+            match argument {
+                "" => start_connect_server(cx, st),
+                "stop" => {
+                    if stop_connect_server() {
+                        st.ui.info("connect server stopped; app.harmus.sh can no longer reach this machine".to_string());
+                    } else {
+                        st.ui.error("no connect server is running".to_string());
+                    }
+                }
+                _ => st.ui.error("usage: /connect or /connect stop".to_string()),
             }
         }
         "/model" => {

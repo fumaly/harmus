@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # Harmus installer — Linux and macOS.
 #
-#   curl -fsSL https://raw.githubusercontent.com/fumaly/harmus/main/install.sh | sh
+#   curl -fsSL https://harmus.sh/install.sh | sh
 #
 # Installs the official release archive for this platform into ~/.harmus:
 # the `harmus` launcher, the Rust engine `harmus-core`, the OpenTUI interface
@@ -273,5 +273,5 @@ next steps:
   3. harmus            # the interactive TUI, or: harmus ask "..."
   4. harmus update     # check for newer releases
 
-  docs: https://github.com/$REPO/blob/main/docs/installation.md
+  docs: https://github.com/$REPO/blob/main/docs/install.md
 DONE

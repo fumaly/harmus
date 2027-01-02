@@ -15,6 +15,7 @@ _harmus() {
         'memory:inspect project memory'
         'context:list loaded context files'
         'tui:start the terminal interface'
+        'connect:pair with the web app at app.harmus.sh'
     )
     _arguments -C \
         '1: :->command' \
@@ -23,6 +24,16 @@ _harmus() {
         command) _describe 'command' commands ;;
         args)
             case $words[1] in
+                connect)
+                    _arguments \
+                        '--port[listen on this port]:port:' \
+                        '--lan[listen on all interfaces]' \
+                        '--local[open the copy served from this machine]' \
+                        '--no-open[print the link without opening a browser]' \
+                        '--json[print one JSON object]' \
+                        '--cwd[project directory]:directory:_files -/' \
+                        '--help[show help]'
+                    ;;
                 update)
                     _arguments \
                         '--check[only check for a newer release]' \

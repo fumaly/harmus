@@ -1,159 +1,108 @@
 # Models
 
-Harmus talks to hosted APIs, aggregators, custom endpoints, and local runtimes.
+How Harmus resolves a model, where API keys come from, and how to point it
+at a local or custom endpoint.
 
 ## Model ids
 
-A model id is `provider/model`:
+A model id is `provider/model`. A bare name resolves through the default
+provider.
 
 ```
 anthropic/claude-sonnet-4-5-20250929
 openai/gpt-5.1
 google/gemini-2.5-pro
-openrouter/anthropic/claude-sonnet-4-5     # provider, then the rest verbatim
-groq/llama-3.3-70b-versatile
-ollama/llama3.3                             # local
-local/qwen2.5-7b-instruct                   # LM Studio or llama.cpp
+ollama/llama3.3                            # local
 ```
-
-A bare name with no slash resolves through the default provider.
 
 ## Resolution order
 
 1. `--model` flag, on any command
 2. `HARMUS_MODEL` environment variable
-3. project `.harmus/settings.json` `"model"`
-4. global `~/.harmus/config.json` `"model"`
+3. `"model"` in the project `.harmus/settings.json`
+4. `"model"` in `~/.harmus/config.json`
 5. auto-detect: the first API key present (`ANTHROPIC_API_KEY`,
-   `OPENAI_API_KEY`, ...) picks a provider. If there is no key, a reachable
-   local runtime is used (Ollama at 11434, LM Studio at 1234).
+   `OPENAI_API_KEY`, ...) picks a provider; with no key, a reachable local
+   runtime is used (Ollama on 11434, LM Studio on 1234)
+
+```sh
+harmus models                        # list every reachable model
+harmus models --set ollama/llama3.3  # write "model" to .harmus/settings.json
+```
 
 ## API keys
 
-Each provider reads its standard environment variable plus an `HARMUS_`-prefixed
-alias:
+Each provider reads its standard environment variable; an `HARMUS_`-prefixed
+copy (`HARMUS_OPENAI_API_KEY`) works too.
 
-| Provider | Key | Alias |
-| --- | --- | --- |
-| anthropic | `ANTHROPIC_API_KEY` | `HARMUS_ANTHROPIC_API_KEY` |
-| openai | `OPENAI_API_KEY` | `HARMUS_OPENAI_API_KEY` |
-| google | `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | `HARMUS_GEMINI_API_KEY` |
-| openrouter | `OPENROUTER_API_KEY` | `HARMUS_OPENROUTER_API_KEY` |
-| groq | `GROQ_API_KEY` | `HARMUS_GROQ_API_KEY` |
-| deepseek | `DEEPSEEK_API_KEY` | `HARMUS_DEEPSEEK_API_KEY` |
-| mistral | `MISTRAL_API_KEY` | `HARMUS_MISTRAL_API_KEY` |
-| xai | `XAI_API_KEY` | `HARMUS_XAI_API_KEY` |
-| together | `TOGETHER_API_KEY` | `HARMUS_TOGETHER_API_KEY` |
-| fireworks | `FIREWORKS_API_KEY` | `HARMUS_FIREWORKS_API_KEY` |
+| Provider | Key |
+| --- | --- |
+| anthropic | `ANTHROPIC_API_KEY` |
+| openai | `OPENAI_API_KEY` |
+| google | `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) |
+| openrouter | `OPENROUTER_API_KEY` |
+| groq | `GROQ_API_KEY` |
+| deepseek | `DEEPSEEK_API_KEY` |
+| mistral | `MISTRAL_API_KEY` |
+| xai | `XAI_API_KEY` |
+| together | `TOGETHER_API_KEY` |
+| fireworks | `FIREWORKS_API_KEY` |
 
-Keys can also live in config files, described below.
-
-## Local models
-
-- Ollama: `http://localhost:11434/v1`, honouring `OLLAMA_HOST`. `harmus models`
-  lists installed models live from the `/v1/models` endpoint.
-- LM Studio, llama.cpp, vLLM, and LiteLLM: the `local` provider points at
-  `http://localhost:1234/v1` by default. Override it with
-  `HARMUS_LOCAL_BASE_URL` or configuration.
-- No key is required. Model ids come back live.
-
-```sh
-harmus models local        # local models only
-harmus tui --model ollama/llama3.3
-```
+Local runtimes need no key: Ollama at `http://localhost:11434/v1`
+(`OLLAMA_HOST` moves it); LM Studio, llama.cpp, vLLM, and LiteLLM through
+the `local` provider at `http://localhost:1234/v1` (`HARMUS_LOCAL_BASE_URL`).
 
 ## Custom providers
 
-Any OpenAI-compatible endpoint can be declared in `.harmus/settings.json`
-(project) or `~/.harmus/config.json` (global):
+Declare any OpenAI-compatible endpoint in `.harmus/settings.json` or
+`~/.harmus/config.json` (this also moves a built-in provider's base URL),
+then use `--model my-host/some-model`:
 
 ```json
 {
-        "providers": {
-                "my-host": {
-                        "baseUrl": "https://my-gateway.example.internal/v1",
-                        "apiKey": "...",
-                        "kind": "openai"
-                },
-                "ollama": { "baseUrl": "http://gpu-box.lan:11434/v1" }
-        }
+  "providers": {
+    "my-host": {
+      "baseUrl": "https://my-gateway.example.internal/v1",
+      "apiKey": "...",
+      "kind": "openai"
+    },
+    "ollama": { "baseUrl": "http://gpu-box.lan:11434/v1" }
+  }
 }
-```
-
-Then `--model my-host/some-model` works everywhere.
-
-## Capabilities
-
-Harmus infers a small capability set from the provider kind and model name:
-tool calling, streaming, structured output, vision, and context window. The
-inference is conservative. `harmus doctor`, `model.info`, and `model.resolve`
-expose the result so the agent does not assume every model behaves the same.
-
-```sh
-harmus doctor          # prints capabilities for the resolved model
 ```
 
 ## Per-role routing
 
-One model remains the default. You can route work by role; unset roles fall
-back to the session or default model.
+One model stays the default; a role without an entry falls back to it.
 
 ```json
 {
-        "model": "anthropic/claude-sonnet-4-5-20250929",
-        "routing": {
-                "planning": "openai/gpt-5.1",
-                "implementation": "anthropic/claude-sonnet-4-5-20250929",
-                "review": "google/gemini-2.5-pro",
-                "summarization": "ollama/llama3.3"
-        }
+  "model": "anthropic/claude-sonnet-4-5-20250929",
+  "routing": {
+    "planning": "openai/gpt-5.1",
+    "implementation": "anthropic/claude-sonnet-4-5-20250929",
+    "review": "google/gemini-2.5-pro",
+    "summarization": "ollama/llama3.3"
+  }
 }
 ```
 
-Environment equivalents are `HARMUS_PLANNING_MODEL`,
-`HARMUS_IMPLEMENTATION_MODEL`, `HARMUS_REVIEW_MODEL`, and
-`HARMUS_SUMMARIZATION_MODEL`. `harmus config` prints the active routing.
+Environment equivalents: `HARMUS_PLANNING_MODEL`,
+`HARMUS_IMPLEMENTATION_MODEL`, `HARMUS_REVIEW_MODEL`,
+`HARMUS_SUMMARIZATION_MODEL`.
 
 ## Truncated responses
 
-A stream that ends because the model hit its output token limit is not a
-completed answer. Harmus records the finish reason and marks the turn as
-truncated:
-
-| Provider | Signal |
-| --- | --- |
-| OpenAI-compatible (OpenAI, OpenRouter, Groq, DeepSeek, Mistral, xAI, Together, Fireworks, Ollama, LM Studio, llama.cpp) | `finish_reason` `length` or `max_tokens` |
-| Anthropic | `message_delta.stop_reason` `max_tokens` |
-| Google Gemini | `finishReason` `MAX_TOKENS` |
-
-When a turn is truncated, the agent does not treat it as complete. It tells you
-the response was cut off, asks the model to continue from where it stopped, and
-refuses to repeat that more than twice. If a tool call was cut mid-JSON, the
-provider preserves the parse error and the agent returns it to the model with
-instructions to re-issue a complete call instead of executing partial
-arguments. Google safety stops (`SAFETY`, `RECITATION`, `BLOCKLIST`,
-`PROHIBITED_CONTENT`, `SPII`) and the OpenAI-compatible `content_filter` are
-reported as errors, not as completed answers.
-
-Raise `max_output_tokens` in config, or narrow the task, when the error says
-the limit was hit repeatedly.
-
-## Switching mid-session
-
-In the TUI, `/model ollama/llama3.3` switches without restarting the session.
-On the CLI, pass `--model` per invocation, or persist a choice with
-`harmus models --set ...`.
+A stream that ends at the output token limit is marked truncated. The
+agent says so, asks the model to continue, and gives up after two retries.
+Raise `maxOutputTokens` in config or narrow the task.
 
 ## Offline testing
 
 The `mock` provider never touches the network:
 
 ```sh
-harmus-core ask "hi" --model mock/echo       # streams text back
-harmus-core ask "hi" --model mock/tools      # runs a real bash tool round-trip
-harmus-core ask "hi" --model mock/write      # writes mock_output.txt through the write tool
-harmus doctor                               # full self-test through the mock
+harmus-core ask "hi" --model mock/echo   # streams text back
+harmus-core ask "hi" --model mock/tools  # runs a real bash tool round-trip
+harmus doctor                            # self-test through the mock
 ```
-
-Model catalogs change constantly as providers add and retire models. Trust
-`harmus models` over any list printed in documentation.

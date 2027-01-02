@@ -1,144 +1,88 @@
 # Troubleshooting
 
-Start with `harmus doctor`. It checks the terminal, workspace, provider keys,
-plugins, and the Rust/TypeScript boundary, runs an offline mock turn, and never
-prints secret values. Add `--network` to make one real request.
+Start with `harmus doctor`. It checks runtimes, binaries, the
+terminal, the workspace, provider keys and plugins, runs an offline
+mock turn, and never prints secret values. Add `--network` for one
+real request to the model. If you report a bug, include the
+`harmus version` output, the OS, the model id and the transcript
+excerpt, with key-shaped text removed.
 
 ## The TUI does not start
 
-- Not a TTY. `harmus-tui` exits with code 2 when stdin or stdout is not a
-  terminal. Run it directly, not through a pipe or a job that captures output.
-- Missing native library. From a source checkout run
-  `sh scripts/fetch-opentui-native.sh`, then export the printed
-  `OPENTUI_LIB_DIR` (the script does this for the current shell) before
-  `cargo build`.
-- Very small window. The footer collapses as height shrinks and wrapping
-  falls back to one cell, so the prompt stays usable. If a terminal emulator
-  reports a size of zero during startup, resize it once; the layout is
-  recomputed on the resize event.
-- Windows. The interactive TUI is built from source on Unix hosts. Use
-  `harmus ask` and `harmus review` on Windows.
+- Not a TTY (`stdin and stdout must both be an interactive
+  terminal`): run `harmus tui` from an interactive shell, use
+  `ssh -t`, or use `harmus ask`.
+- `TERM=dumb cannot address the screen`: set `TERM=xterm-256color`.
+- Missing native library, from a source checkout: run
+  `eval "$(sh scripts/fetch-opentui-native.sh)"` before `cargo build`.
+  See [architecture.md](architecture.md#building-the-tui).
+- `the terminal closed while Harmus was running` (EIO): the SSH or
+  terminal session dropped. The session is saved; run `harmus tui
+  --continue`.
 
 ## The model stops mid-answer
 
-If the transcript says the output token limit was reached, the response was
-truncated and Harmus asked the model to continue. It will not claim the task
-succeeded. Raise `max_output_tokens`, narrow the request, or switch to a model
-with a larger output budget. Repeated truncation ends the turn with an error
-that names the limit. See [models.md](models.md#truncated-responses).
+The response hit the output token limit and was cut off. Harmus asks
+the model to continue; repeated truncation ends the turn with an
+error naming the limit. Raise `maxOutputTokens`, narrow the request,
+or switch model. See [models.md](models.md#truncated-responses).
 
 ## Provider errors
 
-| Message | What to check |
+| Symptom | Check |
 | --- | --- |
-| authentication failed | The provider's env var (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, …) or config key |
-| endpoint not found | `providers.<name>.baseUrl`; it should end at the API root, not `/chat/completions` |
-| rate limited | Harmus retries 429 and 5xx with bounded backoff and honors `Retry-After`; wait or switch models |
-| stream ended early | A transient connection drop; the request is retried. If it persists, check the proxy or VPN |
-| safety stop | Gemini blocked the request (`SAFETY`, `RECITATION`, …); revise the prompt |
-
-Errors are redacted before they reach the transcript or a log. If you report a
-problem, include the message with any key-shaped text removed.
+| authentication failed | the provider's key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...) or its config key |
+| endpoint not found | `providers.<name>.baseUrl`; it should end at the API root |
+| rate limited | wait or switch models; Harmus retries rate limits with backoff |
+| stream ended early | a transient drop, retried; if it persists check a proxy or VPN |
+| Gemini safety stop | the prompt was blocked (`SAFETY`, `RECITATION`); revise it |
 
 ## A plugin is rejected
 
-`harmus plugins validate <name>` prints the reason. Common cases:
-
-- Undeclared capability. The entry module calls `fetch`, imports
-  `node:child_process`, or writes files without `network: true`,
-  `shell: true`, or a filesystem permission. Declare it, or remove the call.
-  `ctx.fetch` also rejects non-http(s) URLs such as `file://`.
-- Duplicate tool name. Plugin tool names must not collide with built-ins
-  or another loaded plugin.
-- Bad metadata. `name`, semver `version`, and `apiVersion: "1"` are
-  required.
-- Disabled. `harmus plugins enable <name>` removes it from
-  `.harmus/plugins.json`.
-
-A plugin that throws at runtime is reported as a failed tool result; it does
-not crash the agent. The error text is returned to the model with recovery
-guidance.
+`harmus plugins validate <name>` prints the reason. Common cases: an
+undeclared capability (`fetch`, `node:child_process`, or file writes
+without `network: true`, `shell: true`, or a filesystem permission),
+a tool name that collides with a built-in or another plugin, missing
+`name`, semver `version`, or `apiVersion: "1"`, or a disabled plugin
+(`harmus plugins enable <name>`). See [plugins.md](plugins.md).
 
 ## A path is refused
 
-Tools resolve and canonicalize paths against the workspace. A path that
-escapes it, including through a symlink or a dangling symlink whose target
-does not exist yet, is refused with an error naming the boundary. Move
-the file inside the workspace, or set `workspace.allowOutside` when you mean to.
-
-`.harmusignore` and `.gitignore` hide files from `glob`, `grep`, `ls`, and
-automatic context loading. They do not block an explicit `read`, `edit`, or
-`write` of a path the user named.
+Tools resolve paths against the workspace and refuse one that
+escapes it, including through a symlink. Move the file inside, or set
+`workspace.allowOutside` when you mean to. `.harmusignore` and
+`.gitignore` hide files from `glob`, `grep`, `ls` and automatic
+context loading only; an explicit `read`, `edit` or `write` still
+works. See [context-files.md](context-files.md#harmusignore).
 
 ## A context file is not loaded
 
-Run `harmus context`. The report lists loaded files with roles, sizes, and
-estimated tokens, and lists omitted files with a reason:
+Run `harmus context`. It lists loaded files with roles, sizes and
+token estimates, and omitted files with a reason (`ignored by
+.harmusignore`, `empty`, `cannot read: ...`). Context loads when the
+session starts; start a new session or `/resume` after editing
+`harmus.md`. See [context-files.md](context-files.md).
 
-- `ignored by .harmusignore`
-- `empty`
-- `cannot read: …`
+## Verification
 
-Context loads when the session starts. After editing `harmus.md`, start a new
-session or use `/resume` after restarting. See
-[context-files.md](context-files.md).
+- `harmus verify` reports when a check could not run (missing
+  toolchain, no test command). That is not a pass; fix the
+  environment first.
+- `harmus evidence` says `unverified`: no check ran, or the record
+  covers a different file set. Run `harmus verify <paths...>` on the
+  files you changed; `harmus deliver` refuses an unverified tree.
+- `harmus verify --repair` stops on a repeated failure,
+  `repair.timeBudgetSecs`, `repair.maxAttempts`, or when no check
+  ran. The message names the reason.
 
-## Verification says it could not run
+## Index, trace, checkpoints
 
-`harmus verify` and the `test`/`verify` tools distinguish a failing test from
-infrastructure that could not run (missing toolchain, no test command, network
-failure). Read the reported reason before changing code. A check that could
-not run is not reported as passing.
-
-## Verification passed but delivery refuses it
-
-`harmus evidence` shows the latest record. If it says `unverified`, either no
-check ran or the record covers a different file set. Run
-`harmus verify <paths…>` on the files you changed and check the record again.
-`harmus deliver` refuses to call an unverified tree ready on purpose.
-
-## Repair keeps stopping
-
-`harmus verify --repair` stops on a repeated failure signature, the wall-clock
-budget, the attempt cap, or when no check ran. The message names the reason.
-For an environmental failure (missing tool, no network), fix the environment
-first; raising `repair.maxAttempts` only helps when each attempt can make
-progress. A repair that removes tests or assertions is escalated rather than
-accepted.
-
-## The index looks stale or wrong
-
-```sh
-harmus index --diagnose    # state, version, stale entries, partial marker
-harmus index --inspect     # modules and symbols
-harmus index --refresh     # rebuild from scratch
-```
-
-Deleting `.harmus/index/repo-index.json` is safe; the next run rebuilds it. A
-version mismatch or corrupt file is reported and rebuilt automatically.
-
-## A turn behaved oddly
-
-```sh
-harmus trace                        # latest session timeline
-harmus trace --session <id> --json  # machine-readable
-```
-
-The trace lists turns, tool calls with duration and outcome, usage, task and
-subagent transitions, verification results, and notices. Strings are redacted;
-large payloads are truncated. If tracing is off (`observability.enabled`),
-there is nothing to show.
-
-## Recovering a change
-
-`harmus checkpoint list` shows snapshots taken before Harmus wrote a file.
-`harmus checkpoint restore` restores them. The edit tool also refuses to
-overwrite a file that changed on disk after it was read, unless `force` is
-passed, so your own edits are not silently replaced.
-
-## Still stuck
-
-`harmus sessions show <id>` reconstructs the turn, including tool calls and
-results. `harmus ask --json` emits JSONL events for scripting. Report
-reproducible bugs with the version from `harmus version`, the OS, the model
-id, and the relevant transcript excerpt.
+- Stale index: `harmus index --diagnose`, then `harmus index
+  --refresh`. Deleting `.harmus/index/repo-index.json` is safe.
+- Odd turn: `harmus trace --session <id> --json` lists turns, tool
+  calls, usage, task transitions and verification, redacted. No
+  trace when `"observability": { "enabled": false }`.
+  `harmus sessions show <id>` reconstructs the turn.
+- Undo: `harmus checkpoint list`, then `harmus checkpoint restore
+  --session <id>`; it refuses a file changed since. `--force` only
+  after inspecting the conflicts.

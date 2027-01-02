@@ -75,6 +75,9 @@ jobs:
           bun test
           bun run build
 
+      - name: Web app
+        run: cd apps/web && bun install --frozen-lockfile && bun run build
+
       - name: Version single source of truth
         run: bash scripts/check-version.sh
 

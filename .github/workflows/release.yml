@@ -157,6 +157,10 @@ jobs:
         shell: bash
         run: bun install --frozen-lockfile
 
+      - name: Web app
+        shell: bash
+        run: cd apps/web && bun install --frozen-lockfile && bun run build
+
       - name: Fetch the OpenTUI native library
         shell: bash
         run: |

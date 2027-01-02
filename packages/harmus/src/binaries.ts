@@ -47,7 +47,7 @@ export function findCore(): string {
 	if (!bin) {
 		console.error(
 			`harmus: the Rust core binary \`harmus-core\` was not found.\n` +
-				`  install it:    curl -fsSL https://harmus.dev/install.sh | sh\n` +
+				`  install it:    curl -fsSL https://harmus.sh/install.sh | sh\n` +
 				`  or build it:   cargo build --release -p harmus-core (from the repo root)\n` +
 				`  or set:        HARMUS_BIN_DIR=/path/to/bin`,
 		);

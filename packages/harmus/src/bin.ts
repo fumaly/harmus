@@ -20,6 +20,7 @@
  *   harmus mcp [list]            configured MCP servers and their tools
  *   harmus artifacts             artifacts agents posted for a session
  *   harmus doctor                environment self-test
+ *   harmus connect               pair with the web app at app.harmus.sh
  *   harmus version
  */
 
@@ -36,6 +37,7 @@ import { cmdPlugins } from "./cli/plugins.ts";
 import { cmdConfig } from "./cli/config.ts";
 import { cmdDoctor } from "./cli/doctor.ts";
 import { cmdUpdate, cachedUpdateNotice } from "./cli/update.ts";
+import { cmdConnect } from "./cli/connect.ts";
 import { bold, dim, accent } from "./ansi.ts";
 
 const HELP = `${bold(`${PRODUCT} v${VERSION}`)} — ${dim("a coding agent")}
@@ -74,6 +76,7 @@ ${accent("COMMANDS")}
   autonomy           show the autonomy level and approval policy
   doctor             environment and self-test report
   update             check for, install, or roll back a release
+  connect            pair with the web app at app.harmus.sh (--lan for phones)
   version            print the version
 
 ${accent("ASK OPTIONS")}
@@ -95,7 +98,8 @@ ${accent("MODEL")}
   local models:      Ollama, LM Studio, llama.cpp — detected automatically
 
 ${accent("MORE")}
-  docs:   https://harmus.dev        repo: github.com/Fumaly/harmus
+  docs:   https://harmus.sh        web app: https://app.harmus.sh
+  repo:   github.com/Fumaly/harmus
   context files: harmus.md, AGENTS.md, SKILLS.md, .harmus/**/*.md
   ignore file:   .harmusignore      agent dir: .harmus/ (global: ~/.harmus/)
 `;
@@ -165,6 +169,8 @@ async function main(): Promise<number> {
                         const result = spawnSync(findCore(), [cmd, ...rest], { stdio: "inherit" });
                         return result.status ?? 1;
                 }
+                case "connect":
+                        return await cmdConnect(rest);
                 case "version":
                 case "--version":
                 case "-V": {

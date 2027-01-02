@@ -1,81 +1,39 @@
 # Harmus context
 
-This repository is Harmus itself: a terminal coding agent with a Rust core,
-an OpenTUI interface, and a TypeScript/Bun CLI. This file is the self-build
-guide: it tells Harmus how to build, test, and change its own source.
+This repository is Harmus: a coding agent with a Rust core, an OpenTUI
+terminal UI, a TypeScript + Bun CLI, a web app, and a desktop app.
 
 ## Layout
 
-- `crates/harmus-core/`: Rust engine: agent loop, tools, sessions, context
-  loading, ignore rules, model providers
-- `crates/harmus-tui/`: Rust + OpenTUI interactive interface
-- `packages/harmus/`: TypeScript + Bun CLI: routing, config, plugin runtime,
-  model catalog
-- `packages/harmus-plugin-sdk/`: public plugin API
-- `examples/plugins/word-count/`: reference plugin
-- `docs/`: architecture, CLI, context files, models, plugins
+- `crates/harmus-core/`: agent loop, tools, sessions, context loading, model
+  providers, JSON-RPC on stdio
+- `crates/harmus-tui/`: the interactive terminal UI (OpenTUI)
+- `packages/harmus/`: the `harmus` CLI, the plugin runtime, the connect server
+- `packages/harmus-plugin-sdk/`: the public plugin API
+- `apps/web/`: the web app served at app.harmus.sh and by `harmus connect`
+- `apps/desktop/`: the desktop app
+- `docs/`: the documentation
 
-The TypeScript layer talks to the Rust core over JSON-RPC on stdio; the core
-calls back into TypeScript for plugin tools. Change both sides together when
-you touch a message.
+The TypeScript layer drives the Rust core over JSON-RPC on stdio; the core
+calls back into TypeScript for plugin tools and approvals. When a message
+changes, change both sides, and the web app's client.
 
-## Toolchain
-
-- Rust stable with `cargo`
-- Bun
-- `git`
-
-## Bootstrap and build
+## Build
 
 ```sh
 bun install
-sh scripts/fetch-opentui-native.sh
+sh scripts/fetch-opentui-native.sh   # downloads crates/opentui-native/; never edit it
 cd crates && cargo build
+cd apps/web && bun install && bun run build   # dist/deploy/static, shipped as share/web
 ```
-
-`scripts/fetch-opentui-native.sh` downloads the platform OpenTUI native
-library into `crates/opentui-native/`. Never edit that directory — it is
-fetched, not source.
 
 ## Verify changes
 
 ```sh
-cd crates && cargo fmt --all
-cd crates && cargo clippy --all-targets -- -D warnings
-cd crates && cargo test
-bun test
+cd crates && cargo fmt --all && cargo clippy --all-targets -- -D warnings && cargo test
+bun test && bun run build
+cd apps/web && bun run build   # static output
 ```
 
-Run the TypeScript type check with `bun run build` (or
-`bun run --filter='harmus' typecheck`).
-
-## Run from source
-
-```sh
-bun packages/harmus/src/bin.ts doctor
-bun packages/harmus/src/bin.ts ask "read package.json and summarize" --model mock/echo
-```
-
-`mock/echo` is the offline provider. Use it in tests and never require a real
-API key or network access.
-
-## Conventions
-
-- Return `Result` in Rust library code; do not panic.
-- Keep provider-specific logic inside `crates/harmus-core/src/providers/`.
-- Keep `.harmusignore` and `.gitignore` handling consistent across `glob`,
-  `grep`, and `ls`.
-- Strict TypeScript; avoid `any`.
-- Keep the plugin SDK's public API small and stable.
-- Update Rust and TypeScript together when a JSON-RPC message changes.
-
-## Boundaries
-
-- Do not commit secrets, `.harmus/sessions/`, or `harmus.local.md`.
-- Do not edit `crates/opentui-native/`.
-- Do not weaken `confirmBash` or `.harmusignore` handling.
-- Do not add dependencies without a clear reason.
-- Do not disable or delete failing tests to make a build pass.
-
-See `AGENTS.md` for the full contributor workflow and `docs/architecture.md`
-for how the layers fit together.
+Use `--model mock/echo` for offline runs. Never require an API key or network
+access in tests.

@@ -1,13 +1,11 @@
 # Plugins
 
-Harmus plugins are TypeScript modules that run on Bun and extend the agent
-with tools the model calls, commands you run, and hooks that observe
-events.
+How to write, install, and manage Harmus plugins. A plugin is a TypeScript
+module that adds tools the model calls, commands you run, and hooks that
+observe events. The SDK is `@fumaly/harmus-plugin-sdk`
+(`packages/harmus-plugin-sdk` in this repository).
 
-The Plugin Development SDK is `@fumaly/harmus-plugin-sdk`, in this
-repository at `packages/harmus-plugin-sdk`.
-
-## A complete plugin
+## A plugin
 
 ```ts
 import { definePlugin, defineTool, defineCommand, textOutput } from "@fumaly/harmus-plugin-sdk";
@@ -24,7 +22,6 @@ const wordCount = defineTool({
 		const text = String(input.text ?? "");
 		return textOutput(JSON.stringify({
 			words: text.trim().split(/\s+/).length,
-			lines: text.split("\n").length,
 			characters: text.length,
 		}));
 	},
@@ -32,119 +29,78 @@ const wordCount = defineTool({
 
 export default definePlugin({
 	name: "word-count",
-	version: "0.1.0",
-	description: "Counts text as a model tool and as a user command.",
 	tools: [wordCount],
 	commands: [
 		defineCommand({
 			name: "word-count",
-			description: "Count words in text.",
 			async run(argv, ctx) {
 				ctx.stdout(`${argv.join(" ").trim().split(/\s+/).length} words`);
 				return 0;
 			},
 		}),
 	],
-	onEvent(event, ctx) {
-		if (event.type === "tool_end" && !event.error) ctx.log(`tool ${event.name} done`);
-	},
 });
 ```
 
-That is `examples/plugins/word-count` in this repo, a real, running
-plugin, used by the test-suite to verify the entire pipeline.
-
-## How tools reach the model
-
-1. `harmus ask "..."` discovers and loads plugins.
-2. Every plugin tool spec is registered at session creation (JSON-RPC
-   `session.create` → `tools: [...]`).
-3. When the model calls a plugin tool, the Rust core sends a
-   `harmus/externalTool` request back to the Bun process, which executes
-   the plugin's `execute()` and returns `{output, error}`.
-4. The result flows back into the agent loop like any tool result.
-
-So: the loop is Rust, the extension is TypeScript. Plugin tools appear to
-the model exactly like built-ins.
+This is `examples/plugins/word-count` in the repository.
 
 ## Discovery
 
-A plugin is a directory with a `package.json` (`main: index.ts`) or a
-plain `index.ts` exporting the plugin as its default export (or `plugin`).
-Harmus looks in:
-
-1. `.harmus/plugins/*`: the project's plugins
-2. `~/.harmus/plugins/*`: your global plugins
-3. `node_modules`: packages carrying the `harmus-plugin` keyword
-   (published plugins, installed with the SDK as a dependency)
+A plugin is a directory with a `package.json` (`main: index.ts`) or a plain
+`index.ts` whose default export (or `plugin` export) is the plugin
+object. Harmus looks in `.harmus/plugins/*`, `~/.harmus/plugins/*`, and
+`node_modules` for packages with the `harmus-plugin` keyword.
 
 ## CLI
 
 ```sh
-harmus plugins                          # list + capabilities
-harmus plugins info word-count          # metadata, permissions, config
-harmus plugins validate word-count      # validate without loading
-harmus plugins disable word-count       # hide from discovery
-harmus plugins enable word-count
-harmus plugins config word-count '{"max": 10}'
+harmus plugins                          # list, with issues
 harmus plugins create my-plugin         # scaffold .harmus/plugins/my-plugin
-harmus plugins run word-count -- "…"   # run a plugin command directly
+harmus plugins validate word-count      # validate without loading
+harmus plugins disable word-count       # hide from discovery (enable: reverse)
+harmus plugins config word-count '{"max": 10}'
+harmus plugins run word-count -- "…"   # run a plugin command
 ```
 
-Validation checks the name, semver version, `apiVersion`, permissions,
-tool/command names, duplicate tool names, and collisions with built-ins.
-Invalid plugins are reported by `list` and `validate` and are never
-loaded into a session. Disabled plugins live in `.harmus/plugins.json`:
+Validation checks names, the semver version, `apiVersion`, permissions,
+and collisions with built-in tools; invalid plugins are never loaded. State
+lives in `.harmus/plugins.json`:
 
 ```json
 { "disabled": ["word-count"], "config": { "word-count": { "max": 10 } } }
 ```
 
-Configuration is exposed to tools as `ctx.config`. `ctx.resolvePath()`
-resolves a path and throws when it escapes the workspace or violates the
-plugin's `filesystem` permission. The default permissions are workspace
-filesystem access, no shell, and no network.
+`harmus plugins create` links the SDK into the plugin's `node_modules`.
 
-Permissions are enforced by the runtime, not only documented:
+## Permissions
 
-- `ctx.resolvePath()` refuses `filesystem: "none"` and paths outside the
-  workspace.
-- `ctx.exec()` refuses to start a process unless `shell: true`; it runs
-  without a shell, caps output at 1 MB, and times out after 30 seconds
-  (configurable up to 5 minutes).
-- `ctx.fetch()` refuses to make a request unless `network: true`, and only
-  accepts `http://` and `https://` URLs, so `file://` cannot be used to read
-  the local filesystem.
-- At load time, `harmus plugins validate` and session startup statically
-  check the entry module. A plugin that imports `node:child_process`, calls
-  `fetch`, or uses filesystem write APIs without the matching permission is
-  rejected with an error naming the missing permission. This is a guard rail
-  against accidental capability use, not a sandbox: plugins still run in the
-  host process, so review code before installing one. Dynamic imports and
-  string evaluation are outside the static check.
+Defaults are `filesystem: "workspace"`, `shell: false`, `network: false`.
+The runtime enforces them:
 
-`ctx.exec()` and `ctx.fetch()` are the supported capability APIs:
+- `ctx.resolvePath()` throws when the path leaves the workspace or the
+  plugin declared `filesystem: "none"`.
+- `ctx.exec()` throws unless `shell: true`. It runs without a shell,
+  caps output at 1 MB, and kills the process after `timeoutMs`
+  (default 30 s, at most 5 min).
+- `ctx.fetch()` throws unless `network: true`, and accepts only `http://`
+  and `https://` URLs.
+- At load time the entry module is scanned. Importing
+  `node:child_process`, calling `fetch`, or writing files without the
+  matching permission is rejected.
+
+This is a guard rail, not a sandbox. Plugins run in the host process, so
+review one before installing it.
 
 ```ts
 const run = await ctx.exec("git", ["status", "--short"], { timeoutMs: 10_000 });
-if (run.code !== 0) return { output: run.stderr, error: true };
+if (run.code !== 0) return errorOutput(run.stderr);
 const response = await ctx.fetch("https://example.com", { headers: { accept: "text/plain" } });
-return { output: `${response.status}\n${await response.text()}` };
+return textOutput(`${response.status}\n${await response.text()}`);
 ```
 
-`examples/plugins/http-get` is a complete network example. It declares
-`{ filesystem: "none", shell: false, network: true }`, bounds the response
-body, and is rejected if the `network` declaration is removed.
-
-`harmus plugins create` writes a working skeleton (tool + command +
-hooks) that imports the SDK. Local plugins get a `node_modules` link to
-the SDK automatically, so no install step is needed inside the repo.
-
-## API surface (SDK)
+## Hooks and events
 
 ```ts
-export const SDK_VERSION: string;
-
 export interface HarmusPlugin {
 	name: string; version?: string; apiVersion?: "1"; description?: string;
 	permissions?: PluginPermissions;
@@ -155,48 +111,6 @@ export interface HarmusPlugin {
 	onEvent?(event: CoreEvent, ctx: PluginContext): Promise<void> | void;
 }
 
-export interface PluginPermissions {
-	filesystem?: "none" | "read" | "workspace";
-	shell?: boolean;
-	network?: boolean;
-}
-
-export interface ToolDefinition {
-	name: string; description: string; inputSchema: InputSchema;
-	execute(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutput> | ToolOutput;
-}
-
-export interface ToolContext {
-	cwd: string; root: string;
-	session: { id: string; model: string };
-	env: Record<string, string>;
-	config: Record<string, unknown>;
-	permissions: Required<PluginPermissions>;
-	resolvePath(path: string): string;
-	exec(command: string, args?: string[], options?: { cwd?: string; timeoutMs?: number }):
-		Promise<{ code: number; stdout: string; stderr: string }>;
-	fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }):
-		Promise<{ ok: boolean; status: number; text(): Promise<string>; json(): Promise<unknown> }>;
-}
-
-export interface CommandDefinition {
-	name: string; description: string;
-	run(argv: string[], ctx: CommandContext): Promise<number | void> | number | void;
-}
-
-// identity helpers with full type-checking:
-export function definePlugin(p: HarmusPlugin): HarmusPlugin;
-export function defineTool(t: ToolDefinition): ToolDefinition;
-export function defineCommand(c: CommandDefinition): CommandDefinition;
-export function textOutput(output: string): ToolOutput;
-export function errorOutput(output: string): ToolOutput;
-```
-
-### Events (`onEvent`)
-
-Every streaming event of every turn:
-
-```ts
 type CoreEvent =
 	| { type: "turn_start"; turn: number }
 	| { type: "text_delta"; text: string }
@@ -213,39 +127,14 @@ type CoreEvent =
 	| { type: "notice"; text: string };
 ```
 
-Use them for logging, dashboards, policy, or cost tracking. Hook failures
-never break the agent loop.
+A failing hook is logged as a notice; it never stops the agent loop.
 
-## Rules and tips
+## Rules
 
-- Tool names are global across the session: don't collide with built-ins
-  (`read`, `write`, `edit`, `apply_patch`, `bash`, `glob`, `grep`, `ls`,
-  `git`, `diagnostics`, `find_symbol`, `project`, `test`, `verify`,
-  `update_plan`). Harmus
-  rejects colliding tools at load time.
-- Tool outputs are model-facing text: return compact, structured data.
-  Throw and it becomes an error result the model can recover from.
-- Keep `execute` fast; the agent loop waits on it (5-minute timeout).
-- `inputSchema` is JSON Schema; the model sees it verbatim.
-
-## Compatibility and versioning
-
-- The SDK is `@fumaly/harmus-plugin-sdk` `1.0.0`. Its public surface is
-  `definePlugin`, `defineTool`, the permission helpers, and the event and
-  context types documented above. Everything else is internal and may change.
-- Plugins declare `permissions` in metadata. They are checked before load and
-  enforced at runtime: a tool that uses shell, network, or filesystem access it
-  did not declare is rejected. A plugin cannot widen its own permissions, and
-  a tool cannot reach outside the workspace root.
-- `harmus plugins validate [name]` reports metadata errors, unknown
-  permissions, and tools that collide with a built-in. It does not execute
-  plugin code to validate it.
-- JSON-RPC between the TypeScript layer and the Rust core is additive within a
-  major version: new methods and new event fields are introduced without
-  removing existing ones. Event consumers must ignore unknown fields. The
-  current protocol still serves v0.8.0 clients.
-- A plugin built against 0.8.0 runs on 1.0.0. `scripts/fetch-opentui-native.sh`
-  and the bundled core are the only native components; a plugin does not link
-  Rust code.
-- Plugin failures are reported per plugin and never stop the agent loop. A
-  failing hook is logged as a notice.
+- Tool names are global and must not collide with the built-ins: `read`,
+  `write`, `edit`, `apply_patch`, `bash`, `glob`, `grep`, `ls`, `git`,
+  `diagnostics`, `find_symbol`, `project`, `test`, `verify`,
+  `update_plan`, `skill`, `memory`. Collisions are rejected at load.
+- `execute` must finish within 60 s; the agent loop waits on it.
+- Return compact, model-facing text. A thrown error becomes an error
+  result the model can recover from.

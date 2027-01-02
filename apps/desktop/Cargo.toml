@@ -1,0 +1,15 @@
+[package]
+name = "harmus-desktop"
+version = "1.1.2"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+description = "The Harmus desktop app, built with Rune"
+publish = false
+
+[dependencies]
+# Rune is pre-release: pin a `dev` revision (see anomalyco/rune README, "Add it").
+rune = { git = "https://github.com/anomalyco/rune", rev = "6ccd6a9e5808d86b6aab9341497cebe64164d7ed", default-features = true, features = ["native-file-dialog"] }
+# Rune ships no runtime and no WebSocket client; a blocking client on a
+# thread fits its model. Loopback only, so no TLS.
+tungstenite = "0.26"

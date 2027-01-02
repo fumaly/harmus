@@ -47,7 +47,7 @@ export class CoreBridge {
                 number,
                 { resolve: (v: unknown) => void; reject: (e: Error) => void }
         >();
-        private eventHandlers: Array<(event: CoreEvent) => void> = [];
+        private eventHandlers: Array<(event: CoreEvent, sessionId?: string) => void> = [];
         private toolExecutors = new Map<string, ExternalToolExecutor>();
         private approvalHandler: ApprovalHandler | null = null;
         private buffer = "";
@@ -75,7 +75,7 @@ export class CoreBridge {
                 await this.request("initialize", { cwd: this.cwd });
         }
 
-        onEvent(handler: (event: CoreEvent) => void) {
+        onEvent(handler: (event: CoreEvent, sessionId?: string) => void) {
                 this.eventHandlers.push(handler);
         }
 
@@ -158,7 +158,8 @@ export class CoreBridge {
                 // A notification from the core.
                 if (anyMsg.method === "harmus/event") {
                         const event = anyMsg.params?.event as CoreEvent;
-                        for (const handler of this.eventHandlers) handler(event);
+                        const sessionId = anyMsg.params?.sessionId as string | undefined;
+                        for (const handler of this.eventHandlers) handler(event, sessionId);
                         return;
                 }
                 // A core→client request: an external (plugin) tool call.

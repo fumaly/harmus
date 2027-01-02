@@ -1,573 +1,299 @@
 # CLI reference
 
-`harmus` is TypeScript on Bun. The engine it drives is the Rust
-`harmus-core` (also a standalone CLI, see below).
+Every `harmus` command and flag, the standalone Rust binaries, the
+settings keys and the environment variables. Install channels and
+updates are in [install.md](install.md).
 
 ```
 harmus [command] [flags] [args]
 ```
 
-## Top-level
+## Commands
 
 | Command | What it does |
 | --- | --- |
-| *(none)* | launches the OpenTUI interactive interface |
-| `tui [args…]` | same, args passed to `harmus-tui` (`--model`, `--cwd`, initial prompt) |
-| `ask <prompt>` | one-shot agent request: full loop, tools, context, plugins |
-| `run <prompt>` | alias of `ask` |
-| `plan <prompt>` | structured plan without modifying files |
-| `models [filter]` | model catalog grouped by provider; `local` subcommand filters local |
+| *(none)*, `tui [args…]` | launch the interactive TUI; args pass to `harmus-tui` |
+| `ask <prompt>`, `run <prompt>` | one-shot agent request with tools, context and plugins |
+| `plan <prompt>` | `ask --plan-only` |
+| `connect [--port <n>] [--lan] [--no-open] [--json] [--cwd <dir>]` | serve the web app locally and pair it with this agent; prints a one-time URL for https://app.harmus.sh. See [connect.md](connect.md) |
+| `models [filter]` | catalog grouped by provider; `info <id>`, `test <id>`, `--set <id>`, `--set-global <id>`, `local` |
 | `init` | scaffold `harmus.md`, `.harmus/`, `.harmusignore` |
-| `context` | explain loaded markdown: roles, bytes, tokens, budget, omissions (`--render`, `--json`) |
-| `sessions` | `list`, `show <id>`, `search <query>`, `resume <id>`, `rename <id> <name>`, `branch <id> [--name <name>]`, `delete <id>`, `stats <id>` |
-| `plugins` | `list`, `info <name>`, `enable/disable <name>`, `validate [name]`, `config <name> [json]`, `create <name>`, `run <cmd> -- [args]` |
-| `config` | show merged config; `get <key>`; `set <key> <value> [--global]` |
-| `verify [paths…] [--repair] [--max-attempts n] [--json]` | run detected checks and tests; `--repair` runs a bounded fix loop; exits 1 on failure |
-| `evidence [--session id] [--json]` | latest structured verification evidence |
-| `deliver [paths…] [--commit --yes] [--review] [--json]` | prepare a commit proposal; commits only with explicit approval |
-| `trace [--session id] [--json]` | structured execution timeline for a session |
-| `review [--staged] [--focus text] [paths…]` | review changes without modifying files; exits 1 on high-severity findings |
-| `checkpoint [list\|restore] [--session id] [--force]` | inspect or restore agent-generated changes |
-| `map [--json]` | repository overview: languages, build, tests, entry points |
-| `index [--refresh] [--inspect] [--diagnose] [--json]` | build, inspect, or diagnose the incremental repository index |
-| `tasks [list\|show\|cancel\|retry] [--session id]` | inspect or change a session's task graph |
-| `workflows [list\|show\|run]` | reusable engineering workflows |
-| `skills [list\|show\|validate\|recommend\|usage\|approve\|disable\|enable]` | project and global skills |
-| `memory [list\|search\|add\|correct\|verify\|diagnose\|forget\|prune]` | durable project memory |
-| `agents [--json]` | agent roles with mode, model, budgets, and limits |
-| `workspaces [list\|clean] [--json]` | isolated git worktrees per task and cleanup |
-| `artifacts [--session id] [--json]` | structured facts the agents reported |
-| `mcp [list] [--json]` | configured MCP servers, status, and discovered tools |
-| `autonomy [--json]` | the active autonomy level and approval policy |
-| `modes [--json]` | the development modes, their write scopes and tools, and the active strategy |
-| `answer <question>` | grounded repository answer with file and line citations (`--json`) |
-| `doctor` | environment report + offline self-test; `--report [path]` writes a redacted report |
-| `version`, `help` | the obvious |
+| `context` | loaded markdown: roles, bytes, tokens, omissions (`--render`, `--json`) |
+| `sessions` | `list`, `show <id>`, `search <query>`, `resume <id> [prompt]`, `rename <id> <name>`, `branch <id> [--name <name>]`, `delete <id>`, `stats <id>` |
+| `plugins` | `list`, `info <name>`, `enable`/`disable <name>`, `validate [name]`, `config <name> [json]`, `create <name>`, `run <cmd> -- [args]` |
+| `config` | show merged settings; `get <key>`; `set <key> <value> [--global]` |
+| `modes` | the modes and their rules; `--json` prints `{active, modes, strategy}`. See [modes.md](modes.md) |
+| `answer <question>` | repository answer with file:line citations; `--json`. See below |
+| `verify [paths…]` | run detected checks; `--repair`, `--max-attempts <n>`, `--json` |
+| `evidence` | latest verification record; `--session <id>`, `--json` |
+| `deliver [paths…]` | commit proposal; `--commit --yes`, `--review`, `--message`, `--json` |
+| `trace` | event timeline for a session; `--session <id>`, `--json` |
+| `review [paths…]` | read-only review; `--staged`, `--focus <text>`, `--json` |
+| `checkpoint` | `list` (default) or `restore`; `--session <id>`, `--force` |
+| `map` | repository overview; `--json` |
+| `index` | build the index; `--refresh`, `--inspect`, `--diagnose`, `--json` |
+| `tasks` | `list`, `show <id>`, `cancel [id]`, `retry <id>`; `--session <id>` |
+| `workflows` | `list`, `show <name>`, `run <name> <goal>`; `--yes`, `--json`. See [agents.md](agents.md) |
+| `agents` | agent roles, models, limits; `--json` |
+| `workspaces` | `list` (default), `clean`; `--json` |
+| `artifacts` | what the agents reported; `--session <id>`, `--json` |
+| `mcp` | `list` (default): servers, status, tools; `--json`. See [agents.md](agents.md) |
+| `skills` | `list`, `show`, `validate`, `recommend`, `usage`, `approve`, `disable`, `enable`. See [agents.md](agents.md) |
+| `memory` | `list`, `search`, `add`, `correct`, `verify`, `diagnose`, `forget`, `prune`; `--kind`, `--scope`. See [agents.md](agents.md) |
+| `autonomy` | active autonomy level and approval policy; `--json` |
+| `doctor` | environment report; `--network`, `--report [path]`, `--redact-paths` |
+| `update` | `--check` (default), `--yes`, `--version x.y.z`, `--channel stable\|preview`, `--rollback`, `--status`, `--json`. See [install.md](install.md) |
+| `version`, `help` | print the version; print the command list |
 
-## Shared flags
+## Flags
 
-| Flag | Meaning |
-| --- | --- |
-| `--model <id>` / `-m` | model for this invocation, any command |
-| `--cwd <dir>` | working directory |
-| `--quiet` | suppress event rendering (`ask`) |
-| `--global` | operate on `~/.harmus/config.json` (`models --set`, `config set`) |
+| Flag | Applies to | Meaning |
+| --- | --- | --- |
+| `--model <id>` / `-m` | `ask`, `run`, `plan`, `verify`, `review`, `tui`, `doctor` | model for this invocation |
+| `--cwd <dir>` | most commands | working directory |
+| `--quiet` / `-q` | `ask`, `run`, `plan` | suppress event rendering |
+| `--json` | see the table above | machine-readable output |
+| `--plan` | `ask`, `run` | plan first, then execute the plan |
+| `--plan-only` | `ask`, `run` | produce a plan, run no tools |
+| `--resume <id>` / `-r` | `ask`, `run`, `plan` | continue a saved session |
+| `--no-verify` | `ask`, `run`, `plan` | skip automatic verification |
+| `--yes` / `-y` | `ask`, `run`, `plan`, `workflows run`, `deliver` | approve commands without prompting |
+| `--max-turns <n>` | `ask`, `run`, `plan` | cap model turns |
+| `--mode <name>` | `ask`, `run`, `plan` | `architect`, `coding`, `debug`, `review`, `research`, `refactor`, `test` |
+| `--strategy <name>` | `ask`, `run`, `plan` | `direct`, `planned`, `orchestrated`, `research-first`, `verify-first` |
+| `--global` | `config set` | write `~/.harmus/config.json` instead of `.harmus/settings.json` |
 
-## Ask and plan flags
+A non-TTY `ask` refuses commands that need approval; rerun with `--yes`.
 
-| Flag | Meaning |
-| --- | --- |
-| `--plan` | ask for a structured plan, then execute it |
-| `--plan-only` | produce a plan without running tools |
-| `--resume <id>` | continue an existing session |
-| `--no-verify` | skip automatic verification after file changes |
-| `--yes` / `-y` | approve shell commands without prompting |
-| `--max-turns <n>` | cap model turns for this run |
-| `--mode <name>` | development mode: `architect`, `coding`, `debug`, `review`, `research`, `refactor`, `test` |
-| `--strategy <name>` | force an execution strategy: `direct`, `planned`, `orchestrated`, `research-first`, `verify-first` |
-| `--json` | emit JSONL events plus a final result object |
+## `ask` output and exit code
 
-Verification is reported separately from model claims. A turn that changed
-files but failed its checks reports `verified: false`; a turn with no changes
-reports `verified: null`. The final result also includes a `report` object
-with the goal, changed files, commands, failed tool calls, verification, plan,
-and remaining issues, plus a `report.audit` object whose `verdict` is `verified`,
-`unverified`, `reported`, or `incomplete`. `harmus ask` exits 1 when that report
-is unsuccessful. The chosen mode and strategy are reported in the run output;
-see [modes.md](modes.md).
+`--json` prints one JSON object per event, then a `done` object with
+`turns`, `toolCalls`, `usage`, `verified`, `verification`, `changes`,
+`plan`, `report`, `git`, `session`. `report.audit.verdict` is
+`verified`, `unverified`, `reported` or `incomplete` (see
+[modes.md](modes.md#completion-verdict)). Exit code is 1 when
+`verified` is false or `report.success` is false, 130 when cancelled.
 
-## Verify, evidence, and repair
+## Verify, evidence, deliver
 
 ```sh
-harmus verify                      # detect and run the project's checks
-harmus verify src/agent.rs         # note which paths changed (coverage)
-harmus verify --repair             # fix failures within the bounded loop
+harmus verify src/agent.rs         # run the checks for those paths
 harmus verify --repair --max-attempts 1
-harmus verify --json               # report plus evidence record
+harmus deliver src/agent.rs         # proposal only
+harmus deliver --commit --yes      # stage the named files and commit
 ```
 
-Verification writes one structured record per attempt to
-`.harmus/verification/<session>.jsonl`: the session, attempt, timestamp, duration,
-the check plan, every command with its exit code, duration, kind, and a
-redacted output excerpt, the files covered and changed, and `unverified` when
-no check ran. The record is the source of truth for coverage; a record from a
-different file set does not make the current tree verified.
+`verify` writes a record per attempt to
+`.harmus/verification/<session>.jsonl`. A record from a different file
+set leaves the current tree `unverified`. `--repair` asks the agent
+for a root-cause fix and stops on a repeated failure,
+`repair.timeBudgetSecs`, `repair.maxAttempts`, or when no check ran.
+`deliver` stages only the paths you name, never pushes, and exits 1
+when the tree is not ready.
 
-`--repair` is opt-in. It reads the failure, extracts file:line locations and
-the first meaningful error, and asks the agent, in the existing loop, for a
-root-cause fix. It stops when:
-
-- the same failure signature repeats (no identical retry),
-- the wall-clock budget (`repair.timeBudgetSecs`) is spent,
-- `repair.maxAttempts` is reached,
-- no check ran (there is nothing to repair against).
-
-After each attempt the working-tree diff is inspected; a repair that removed
-tests or assertions, or added skip markers, is escalated instead of accepted.
-Exit code is 1 while checks still fail.
+## Trace, review, checkpoints
 
 ```sh
-harmus evidence                    # latest record, human readable
-harmus evidence --session 20261227-abc --json
-```
-
-The RPC method `evidence` returns the same record; `evidence` is listed in the
-capabilities reply.
-
-## Delivery
-
-```sh
-harmus deliver                     # inspect the working tree and print a proposal
-harmus deliver src/agent.rs        # name the files this session changed
-harmus deliver --review            # include a model review before proposing
-harmus deliver --commit --yes      # stage the proposed files and commit
-```
-
-`deliver` reports the branch, detached-HEAD/merge state, every changed file and
-its status code, the diffstat, whether verification covers those files, and the
-high-severity review findings. It builds a deterministic commit message (summary,
-files, verification result) and never invents a claim.
-
-The gate is conservative: it exits 1 when the tree is not ready,
-refuses to commit unverified changes, never stages a file that was not named,
-reports already-staged files instead of folding them in silently, and never
-pushes, tags, or publishes. Pre-existing user edits are left alone.
-
-## Trace
-
-```sh
-harmus trace                       # latest session
-harmus trace --session 20261227-abc
-harmus trace --json                # events plus a summary object
-```
-
-Tracing writes `.harmus/traces/<session>.jsonl`, one record per agent event:
-turns, tool start/end with duration and success, token usage, tasks, subagents,
-workflows, verification, compaction, artifacts, and notices. Fields are
-truncated and every string is passed through secret redaction. The file rotates
-at `observability.maxBytes` (default 8 MiB). Disable with
-`"observability": { "enabled": false }`.
-
-## Review
-
-`harmus review` is read-only. It inspects the working-tree diff (or `--staged`),
-runs deterministic checks, then one model pass using the review-routed model.
-Findings include severity, file, location, category, reasoning, and a suggested
-fix. A provider failure is reported in `note` and never discards deterministic
-findings.
-
-```
-harmus review
-harmus review --staged
-harmus review src/agent.rs --focus "failure handling"
-harmus review --json
-```
-
-## Checkpoints and restoration
-
-Harmus snapshots a file before changing it. Checkpoints live in
-`.harmus/checkpoints/<session>/`.
-
-```
-harmus checkpoint                       # list the latest session's checkpoints
+harmus trace --session <id>        # .harmus/traces/<session>.jsonl
+harmus review --staged --focus "failure handling"
 harmus checkpoint list --session <id>
-harmus checkpoint restore --session <id>  # refuses files changed after Harmus wrote them
-harmus checkpoint restore --force         # only after inspecting conflicts
+harmus checkpoint restore --session <id> [--force]
 ```
 
-Restoration never runs destructive Git commands and never touches a file
-Harmus did not record. User changes are left untouched when they conflict.
-Checkpoints can be disabled with `"checkpoints": false`.
-
-## Tasks
-
-`harmus tasks` reads the task graph persisted in a session transcript. With no
-`--session`, it uses the most recent session that has one. The listing shows
-per-task status, role, attempts, isolated workspace, integration result, and
-any validation rejection.
-
-```sh
-harmus tasks                          # steps, status, assignments, summary
-harmus tasks show t2 --session 20261224-abc
-harmus tasks cancel t2                # cancel one task
-harmus tasks cancel                   # cancel the whole graph
-harmus tasks retry t2                 # reset a failed task and grant an attempt
-```
-
-`cancel` and `retry` append the updated plan to the transcript, so the next
-resume and the TUI see the same state. `--json` emits the plan object.
-Cancelling a task blocks its dependents and leaves unrelated tasks alone.
-
-## Workflows
-
-```sh
-harmus workflows                      # name, step count, description
-harmus workflows show bug-investigation
-harmus workflows run feature-development "add --dry-run" --yes
-```
-
-`run` requires approval unless `workflows.requireApproval` is false; `--yes`
-grants it for one run. A workflow that writes files also needs
-`subagents.enabled` and `subagents.allowImplementation`. The exit code is 1
-when a task failed or a conflict was detected. `--json` emits task and
-workflow events plus the final report. See [orchestration.md](orchestration.md).
-
-## Skills
-
-```sh
-harmus skills                     # name, status, scope, description
-harmus skills validate            # catalog diagnostics; exit 1 on errors
-harmus skills recommend "fix a flaky test"
-harmus skills usage               # uses and success rate per skill
-harmus skills show rust-development
-harmus skills approve my-skill    # activate a proposed skill
-harmus skills disable my-skill
-```
-
-`validate` checks each skill and then the catalog: a dependency on a missing
-skill, a dependency cycle, and a duplicate name across scopes are errors. A
-skill that is not active cannot be executed, so a proposed skill cannot run
-before approval. `recommend` ranks active skills by name, description, tags,
-and `applies_to`; `usage` reads `.harmus/skills/usage.jsonl`. See
-[skills.md](skills.md).
-
-## Memory
-
-```sh
-harmus memory                              # all entries with ids and sources
-harmus memory search "cargo test"          # scored matches
-harmus memory add "..." --kind convention --scope project
-harmus memory correct m-18f42d6604d9 "use cargo nextest"   # keeps the id
-harmus memory verify m-18f42d6604d9        # refresh the verification time
-harmus memory diagnose                     # duplicates, contradictions, stale, provenance, secrets
-harmus memory forget m-18f42d6604d9
-harmus memory prune                        # drop expired, unpinned entries
-```
-
-Kinds: `architecture`, `module`, `dependency`, `convention`, `command`,
-`decision`, `issue`, `solution`, `note`. Scopes: `project`, `global`.
-Credential-shaped text is refused on write and flagged by `diagnose` for older
-records. `correct` records the new text and a correction time without changing
-the id, so references stay valid. See [memory.md](memory.md).
-
-## Agents and autonomy
-
-```sh
-harmus agents          # roles, modes, effective model, budgets, limits
-harmus autonomy        # level, destructive policy, publishing rule
-```
-
-`harmus agents` also reports the delegation settings, the isolation and
-parallel-write policy, the review gate, and configured MCP servers, so one
-command answers "what is enabled right now". `--json` emits the same data.
-
-Delegation is off by default. `subagents.enabled` turns it on;
-`subagents.allowImplementation` additionally allows the roles that write;
-`workspaces.parallelWrites` (with isolation) allows concurrent writes. See
-[orchestration.md](orchestration.md), [workspaces.md](workspaces.md), and
-[autonomy.md](autonomy.md).
-
-## Workspaces and artifacts
-
-```sh
-harmus workspaces            # isolation mode, availability, tracked worktrees
-harmus workspaces list       # same, explicit
-harmus workspaces clean      # remove live worktrees and stale directories
-harmus artifacts             # recent sessions with what the agents reported
-harmus artifacts --session 20261226-abc --json
-```
-
-A workspace is a git worktree under `.harmus/worktrees/<task-id>`. Write tasks
-use one when `workspaces.isolation` allows it; the change is integrated through
-the checks described in [workspaces.md](workspaces.md). See
-[orchestration.md](orchestration.md#agent-communication) for artifact kinds.
-
-## MCP servers
-
-```sh
-harmus mcp                   # enabled state, servers, tool count, errors
-harmus mcp list
-harmus mcp --json
-```
-
-MCP is off until `mcp.enabled` is true and at least one server is configured.
-A server that fails to start is reported without stopping the others. See
-[mcp.md](mcp.md).
-
-## Index
-
-```sh
-harmus index                 # incremental refresh, summary
-harmus index --refresh       # rebuild from scratch
-harmus index --inspect       # modules and symbols
-harmus index --diagnose      # state, version, stale entries, partial marker
-harmus index --json          # stats, files, edges, entry points, modules
-```
-
-The index is cached under `.harmus/index/repo-index.json` and reused by impact
-analysis and the `project` tool. Unchanged files are reused, changed files are
-re-parsed, and removed files are dropped. A file-budget hit marks the index
-`partial`. A corrupt or version-mismatched index is reported and rebuilt
-instead of breaking the command. Deleting the file is always safe; the next
-run rebuilds it.
-
-## Modes
-
-```
-harmus modes                 # every mode: write scope, tools, requirements
-harmus modes --json          # {"active": "...", "modes": [...], "strategy": "..."}
-harmus ask "..." --mode debug
-```
-
-Modes enforce behaviour, they do not just change the prompt: `architect`,
-`review`, and `research` cannot write files, `test` may only write test files,
-`debug` must run a command before its first edit, and `debug`, `refactor`, and
-`test` must pass their checks before the task counts as complete. See
-[modes.md](modes.md).
-
-## Answer
-
-```
-harmus answer "where is authentication implemented?"
-harmus answer "which tests cover branch_session?"
-harmus answer "what could break if ModePolicy changes?" --json
-```
-
-Answers cite files and lines taken from the index and the source text, and say
-so when nothing matches. See [repository-answers.md](repository-answers.md).
-
-## Doctor
-
-```
-harmus doctor
-harmus doctor --network
-harmus doctor --report                 # writes .harmus/doctor-report.txt
-harmus doctor --report ~/harmus.txt --redact-paths
-```
-
-`doctor` checks Bun and both Rust binaries (including their versions), whether
-stdin and stdout are TTYs, `TERM`, workspace and agent-directory writability,
-the resolved model and provider key presence, detected verification commands,
-Git status, context files, skills, memory, the repository index, the autonomy
-level, tools, plugins, and an offline mock agent and planning run. It never prints secret values. `--network` sends one short
-request to the active model and reports latency or the provider's error.
-
-The exit code is 1 when a required check fails. A missing TUI or a non-TTY
-shell is a warning, because `ask`, `verify`, `review`, and `doctor` work
-without a terminal.
-
-`doctor` also reports the active mode and strategy, index health (stale,
-missing, or partial entries, interrupted builds, quarantined files), and session
-storage. `--report` writes a plain-text report to the given path (default
-`.harmus/doctor-report.txt`); secrets are redacted with the same rules the trace
-writer uses, and `--redact-paths` replaces the home and project paths with
-placeholders. The report is written locally and never uploaded.
+Tracing rotates at `observability.maxBytes` (default 8 MiB) and is off
+with `"observability": { "enabled": false }`. `"checkpoints": false`
+disables checkpoints. `review` exits 1 on high-severity findings.
 
 ## Models
 
+`harmus models` lists the catalog grouped by provider; `info <id>`,
+`test <id>`, `--set <id>` (project), `--set-global <id>` (global),
+and `local` (Ollama, LM Studio). See [models.md](models.md).
+
+## Doctor
+
+```sh
+harmus doctor
+harmus doctor --network             # one real request to the active model
+harmus doctor --report [path]       # redacted text report, default .harmus/doctor-report.txt
 ```
-harmus models                        # full catalog, grouped
-harmus models ollama                 # one provider
-harmus models --set ollama/llama3.3          # project default (.harmus/settings.json)
-harmus models --set-global anthropic/claude-sonnet-4-5-20250929
-harmus models local                  # local runtimes only
-```
 
-## Config
+Exit code is 1 when a required check fails; a missing TUI or a
+non-TTY shell is a warning.
 
-Files, in merge order (later wins):
+## Repository answers
 
-1. `~/.harmus/config.json` (global)
-2. `.harmus/settings.json` (project)
-3. env: `HARMUS_MODEL`, `HARMUS_PROVIDER`, `HARMUS_MAX_TURNS`,
-   `HARMUS_BIN_DIR`, `HARMUS_REPO_DIR`, `HARMUS_HOME`, and
-   `HARMUS_<PROVIDER>_API_KEY` aliases
+`harmus answer "<question>"` and TUI `/answer <question>` read the
+repository index and source text locally, with no model call.
 
-Fields:
+| Question shape | Kind |
+| --- | --- |
+| "where is X implemented/defined?" | `where` |
+| "which modules depend on X?" | `dependents` |
+| "which tests cover X?" | `tests` |
+| "what could break if X changes?" | `impact` |
+| "what happens when X is called?" | `call-flow` |
+
+Anything else is treated as `where`. Citations are ranked: a
+declaration from the index, then a code reference, then a mention in
+a comment or doc string. When no declaration exists the source is
+scanned for whole-word references, at most 4,000 files per question.
+Every line number comes from reading the file; when nothing matches
+the answer says so (`Sources: none found` and a note) instead of
+guessing. `--json` prints `question`, `kind`, `subjects`, `citations`
+(`path`, `line`, `snippet`, `reason`), `related`, `notes`; the exit
+code is 1 when nothing is found.
+
+## Settings
+
+Merged in this order, later wins: `~/.harmus/config.json`, then
+`.harmus/settings.json`, then environment variables.
 
 ```json
 {
 	"model": "anthropic/claude-sonnet-4-5-20250929",
-	"defaultProvider": null,
 	"confirmBash": false,
 	"maxTurns": 48,
-	"turnTimeout": 1800,
+	"turnTimeout": 3600,
 	"checkpoints": true,
-	"verify": {
-		"auto": true,
-		"commands": [],
-		"testCommands": [],
-		"timeoutSecs": 900
-	},
-	"routing": {
-		"planning": null,
-		"implementation": null,
-		"review": null,
-		"summarization": null
-	},
-	"subagents": {
-		"enabled": false,
-		"maxDelegations": 2,
-		"maxSteps": 12,
-		"allowImplementation": false
-	},
+	"autonomy": "supervised",
+	"mode": "coding",
+	"verify": { "auto": true, "commands": [], "testCommands": [], "timeoutSecs": 300 },
+	"repair": { "enabled": false, "maxAttempts": 2, "timeBudgetSecs": 900 },
+	"observability": { "enabled": true, "maxBytes": 8388608 },
+	"routing": { "planning": null, "implementation": null, "review": null, "summarization": null },
+	"subagents": { "enabled": false, "allowImplementation": false },
+	"workflows": { "enabled": true, "requireApproval": true },
+	"mcp": { "enabled": false, "servers": [] },
 	"providers": {
 		"my-host": { "baseUrl": "https://…/v1", "apiKey": "…", "kind": "openai" }
 	}
 }
 ```
 
-`harmus config set confirmBash true` makes `bash` tool calls wait for
-approval in hosts that support it.
+`harmus config set confirmBash true` makes `bash` calls wait for
+approval. `routing` roles fall back to the session model when null.
+`turnTimeout` is per turn in seconds; `0` disables the deadline.
+`autonomy` is `assisted`, `supervised` (default) or `trusted`;
+`security.autonomy` also works and wins. Subagents and parallel
+writes are off by default; see [agents.md](agents.md).
 
-`routing` is optional. Any unset role uses the session or default model, so a
-single-model configuration stays valid. `turnTimeout` is per turn; `0` disables
-the deadline.
-
-`autonomy` is `assisted`, `supervised` (default), or `trusted`;
-`security.autonomy` is accepted as well and takes precedence. Subagents and
-workflows that write files are disabled by default. See
-[autonomy.md](autonomy.md), [skills.md](skills.md), and [memory.md](memory.md).
-
-## harmus-core (the Rust engine, standalone)
+## `harmus-core` (standalone engine)
 
 ```
-harmus-core rpc                    # stdio JSON-RPC server (used by the TS CLI)
-harmus-core ask <prompt> [--model id] [--cwd dir] [--json] [--max-turns n] [--resume id] [--verify]
-harmus-core plan <goal> [--model id] [--cwd dir] [--json]
-harmus-core verify [paths...] [--repair] [--max-attempts n] [--cwd dir] [--json]
-harmus-core evidence [--session id] [--cwd dir] [--json]
-harmus-core deliver [paths...] [--commit --yes] [--review] [--cwd dir] [--json]
-harmus-core trace [--session id] [--cwd dir] [--json]
+harmus-core rpc                    # stdio JSON-RPC server
+harmus-core ask <prompt> [--model id] [--cwd dir] [--json] [--max-turns n] [--plan] [--resume id] [--yes] [--no-verify]
+harmus-core plan <goal> [--model id]
+harmus-core verify [paths...] [--repair] [--max-attempts n] [--json]
+harmus-core evidence [--session id] [--json]
+harmus-core deliver [paths...] [--commit --yes] [--review] [--json]
+harmus-core trace [--session id] [--json]
 harmus-core review [--staged] [--focus text] [paths...]
 harmus-core checkpoint [list|restore] [--session id] [--force]
 harmus-core map [--json]
-harmus-core index [--refresh] [--inspect] [--diagnose] [--json] [--cwd dir]
-harmus-core tasks [list|show|cancel|retry] [--session id] [--cwd dir]
+harmus-core index [--refresh] [--inspect] [--diagnose] [--json]
+harmus-core tasks [list|show|cancel|retry] [--session id]
 harmus-core workflows [list|show|run <name> <goal>] [--yes] [--json]
 harmus-core skills [list|show|validate|recommend|usage|approve|disable|enable] [--json]
 harmus-core memory [list|search|add|correct|verify|diagnose|forget|prune] [--json]
 harmus-core agents [--json]
+harmus-core workspaces [list|clean] [--json]
+harmus-core artifacts [--session id] [--json]
+harmus-core mcp [list] [--json]
 harmus-core autonomy [--json]
+harmus-core modes [--json]
+harmus-core answer "<question>" [--json]
 harmus-core git [status|diff|summary] [--cwd dir]
 harmus-core models [--provider id]
 harmus-core tools
 harmus-core context [--cwd dir] [--render] [--json]
-harmus-core sessions [list|show|search|rename|branch|delete] [--cwd dir]
-harmus-core modes [--json]
-harmus-core answer "<question>" [--json]
-harmus-core doctor-report [path] [--redact-paths]
-harmus-core doctor
+harmus-core sessions [list|show|search|rename|branch|delete|stats] [--cwd dir]
 harmus-core version
 ```
 
-`harmus-core ask --json` emits JSONL events, handy for scripting and
-testing the engine without the TS layer.
+`harmus-core ask --json` emits JSONL events. `harmus-core update`
+takes the same flags as `harmus update`.
 
-## harmus-tui (the OpenTUI interface, standalone)
+## `harmus-tui` (standalone TUI)
 
 ```
 harmus-tui [--model provider/model] [--cwd dir] [--resume id | --continue] [initial prompt]
 harmus-tui version
 ```
 
-Inside the TUI:
-
 | Key / command | Action |
 | --- | --- |
-| `Esc` / `Ctrl+C` | cancels a running turn; clears a draft or an active search; quits when idle. A second Esc quits immediately once cancellation starts |
-| `Enter` / `Shift+Enter` | send / insert a newline |
+| `Enter` | send; `Shift+Enter` or `Ctrl+J` inserts a newline |
 | `Ctrl+P` / `Ctrl+N` | previous / next input history entry |
-| `PageUp` / `PageDown` | scroll the transcript one page; typing keeps the current position |
-| `Home` / `End` | jump to the top or bottom when the prompt is empty |
-| Mouse wheel | scroll the transcript when the pointer is above the prompt |
-| `Ctrl+O` | expand or collapse tool output |
+| `PageUp` / `PageDown` | scroll the transcript one page |
+| `Home` / `End` | top or bottom when the prompt is empty |
+| `Ctrl+O` / `/expand` | expand or collapse tool output |
 | `Ctrl+L` | repaint the transcript |
-| `/help` | command list |
-| `/model <id>` | switch model mid-session |
-| `/mode [name]` | show or switch the development mode for this session |
-| `/answer <question>` | grounded repository answer with file:line citations |
-| `/context` | list loaded context files |
-| `/status` | session, model, token usage, context percentage |
-| `/compact` | compact the conversation now |
-| `/sessions` | list saved sessions |
-| `/resume <id>` | resume a saved session |
-| `/branch [name]` | fork the current session and continue on the branch |
-| `/summary` | show the last task report |
-| `/git` | working-tree summary |
-| `/diff [path]` | show the current diff with added/removed coloring |
-| `/review` | run a read-only review and show findings |
-| `/checkpoint [restore]` | inspect checkpoints or restore agent changes |
-| `/verify` | run the project's checks and record evidence |
-| `/evidence` | latest verification record with commands and exit codes |
-| `/trace` | structured timeline of this session's events |
-| `/deliver` | prepare a commit proposal; committing stays in the CLI |
-| `/project` | languages, tooling, index state, memory and skill counts, verification state |
-| `/skills [task]` | list skills and usage, or recommend one for a task |
-| `/memory [diagnose]` | inspect project memory or its quality checks |
-| `/find <text>` | search user and assistant messages, jump to the first match, and highlight matches; `/find next` and `/find prev` step through matches, and `/find clear` ends the search and restores the previous position. Quote the query to search for a reserved word |
-| `/clear` | clear the transcript view; cancels a running turn first |
-
-The TUI stays interactive while a turn runs. The status line reports the
-current state (planning, generating, running a tool, waiting for approval,
-verifying, cancelling, ready, cancelled, failed), the model, the context
-percentage, the active mode, the execution strategy, token usage, and plan
-progress, and the prompt keeps accepting input. Responses stream into a transcript viewport that follows new
-output until you scroll up; while scrolled, the status line shows the visible
-row range and streaming output does not move the view. Sending a message or
-pressing End returns to the bottom. `/find` jumps to the first match, highlights
-matching text, and `/find clear` restores the previous scroll position.
-Resizing the terminal reflows the layout and re-renders the transcript.
-Terminal raw mode and the cursor are restored after a normal exit, a
-cancellation, and errors.
+| `Ctrl+G` / `/git` | working-tree summary |
+| `Esc` / `Ctrl+C` | cancel a running turn; clear a draft or search; quit when idle |
 | `/quit` | leave |
+| `/help` | command list |
+| `/model [id]` | show or switch the model |
+| `/mode [name]` | show or switch the development mode |
+| `/connect` | start the local server and show the pairing link for app.harmus.sh; `/connect stop` stops it. See [connect.md](connect.md) |
+| `/plan [goal]` | show the plan, or produce one without tools |
+| `/tasks`, `/pause`, `/continue`, `/cancel <task>` | task board; hold or continue scheduling; cancel one task |
+| `/agents`, `/workspaces`, `/artifacts` | roles, isolated worktrees, agent reports |
+| `/workflow [list\|show\|run]` | inspect or run a workflow |
+| `/verify`, `/evidence`, `/trace` | run checks; latest record; event timeline |
+| `/deliver` | commit proposal; committing stays in the CLI |
+| `/update [yes\|rollback]` | check for, install, or revert a release |
+| `/project` | languages, tooling, index, memory and session overview |
+| `/skills [task]`, `/memory [diagnose]` | skills; project memory |
+| `/answer <question>` | repository answer with file:line citations |
+| `/compact` | compact the conversation now |
+| `/context`, `/status` | loaded context files; session, model, usage |
+| `/sessions`, `/resume <id>` | list saved sessions; resume one |
+| `/branch [name]` | fork the session and continue on the branch |
+| `/summary <text>` | set or show the persistent task summary |
+| `/diff [path]` | changes made this session |
+| `/review` | read-only review of current changes |
+| `/checkpoint [restore]` | list or restore agent changes |
+| `/find <text>`, `/find next`, `/find prev`, `/find clear` | search the conversation; quote the text to search for a reserved word |
+| `/clear` | clear the transcript view; cancels a running turn first |
 
 ## Terminal troubleshooting
 
-The TUI needs an interactive terminal on both stdin and stdout. Harmus checks
-this before initializing OpenTUI and exits with code 2 plus an explanation
-when it is not available.
+The TUI needs an interactive terminal on both stdin and stdout and
+exits with code 2 before starting OpenTUI when it has none.
 
-- `stdin and stdout must both be an interactive terminal (TTY)`: input or
-  output is a pipe, a supervisor started the process without a PTY, or an SSH
-  session did not allocate one. Use `ssh -t`, run from a normal shell, or use
+- Not a TTY: run `harmus tui` from a shell, use `ssh -t`, or use
   `harmus ask`.
-- `terminal session failed ... output transport failed (EIO, errno 5)`:
-  the terminal or SSH connection closed while the TUI was running. The
-  session is saved; reconnect and run `harmus tui --continue`. The PTY
-  disappeared; this is not a rendering bug.
-- `ENOTTY (errno 25)`: stdin or stdout is a pipe, or a PTY whose master has
-  closed. Allocate a PTY and retry.
-- Garbled output after an abnormal kill: run `stty sane` and `reset`. Harmus
-  restores raw mode and the cursor after a normal exit, a cancellation, and
-  errors.
-- `TERM=dumb`: set `TERM=xterm-256color` (or the value your terminal reports).
-- `harmus doctor` reports the terminal size and whether both streams are TTYs.
+- `terminal session failed ... (EIO, errno 5)`: the terminal or SSH
+  connection closed. The session is saved; run `harmus tui
+  --continue`.
+- `ENOTTY (errno 25)`: stdin or stdout is a pipe. Allocate a PTY.
+- Garbled output after a kill: run `stty sane` and `reset`.
+- `TERM=dumb`: set `TERM=xterm-256color`.
 
-Compatibility is tested with an allocated PTY. A headless container without
-`/dev/ptmx` cannot run the full-screen TUI; `harmus ask` remains available.
-
-## Environment variables (full list)
+## Environment variables
 
 | Var | Purpose |
 | --- | --- |
 | `HARMUS_MODEL` | default model |
-| `HARMUS_PROVIDER` | default provider for bare model names |
+| `HARMUS_PROVIDER` | provider for bare model names |
+| `HARMUS_MODE`, `HARMUS_STRATEGY` | default mode; forced strategy |
 | `HARMUS_MAX_TURNS` | agent loop cap |
 | `HARMUS_TURN_TIMEOUT` | per-turn deadline in seconds (`0` disables) |
-| `HARMUS_PLANNING_MODEL` | routed model for planning |
-| `HARMUS_IMPLEMENTATION_MODEL` | routed model for implementation |
-| `HARMUS_REVIEW_MODEL` | routed model for review |
-| `HARMUS_SUMMARIZATION_MODEL` | routed model for compaction |
-| `HARMUS_SUBAGENTS` | `1` enables experimental subagents |
-| `HARMUS_SUBAGENTS_ALLOW_IMPLEMENTATION` | `1` allows implementation subagents |
-| `HARMUS_BIN_DIR` | where the harmus binaries live |
-| `HARMUS_REPO_DIR` | source checkout (for the launcher) |
-| `HARMUS_HOME` | override `~` for the global dir |
-| `HARMUS_QUIET` | silence the TUI launcher banner |
-| `OLLAMA_HOST` | local runtime address (also `HARMUS_OLLAMA_HOST`) |
+| `HARMUS_CONTEXT_WINDOW` | context window override |
+| `HARMUS_PLANNING_MODEL` ... `HARMUS_SUMMARIZATION_MODEL` | `routing` roles: also `HARMUS_IMPLEMENTATION_MODEL`, `HARMUS_REVIEW_MODEL` |
+| `HARMUS_SUBAGENTS`, `HARMUS_SUBAGENTS_ALLOW_IMPLEMENTATION` | `1` enables subagents; implementation roles |
+| `HARMUS_MCP`, `HARMUS_PARALLEL_WRITES` | `1` enables MCP; concurrent writes |
+| `HARMUS_ALLOW_OUTSIDE_WORKSPACE`, `HARMUS_ALLOW_DESTRUCTIVE` | `1` lifts the workspace path boundary; destructive approval |
+| `HARMUS_BIN_DIR`, `HARMUS_REPO_DIR` | where to find the Rust binaries; source checkout |
+| `HARMUS_HOME` | overrides `~` for the global directory |
+| `HARMUS_QUIET` | silences the TUI launcher banner |
+| `HARMUS_UPDATE` | `0` or `off` disables update checks |
+| `OLLAMA_HOST`, `HARMUS_OLLAMA_HOST` | local runtime address |
 | `HARMUS_LOCAL_BASE_URL` | LM Studio / llama.cpp server base |
-| provider keys | see docs/models.md |
+| `HARMUS_ANTHROPIC_BASE_URL`, `HARMUS_OPENAI_BASE_URL` | override the provider endpoint |
+| provider keys | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `MISTRAL_API_KEY`, `XAI_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`; see [models.md](models.md) |
 
-Inside `bash` tool calls, the model can see: `HARMUS_SESSION_ID`,
-`HARMUS_MODEL`, `HARMUS_CWD`.
+Provider variables are read as `HARMUS_<NAME>` first, then `<NAME>`.
+Inside `bash` tool calls the model sees `HARMUS_SESSION_ID`,
+`HARMUS_MODEL`, `HARMUS_CWD`, `HARMUS_TASK_ID`.

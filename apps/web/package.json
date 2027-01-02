@@ -1,0 +1,20 @@
+{
+	"name": "harmus-web",
+	"private": true,
+	"version": "1.1.2",
+	"type": "module",
+	"scripts": {
+		"dev": "jango dev",
+		"build": "jango build --target static && node scripts/static.mjs",
+		"typecheck": "tsc --noEmit",
+		"check": "jango check",
+		"routes": "jango routes"
+	},
+	"dependencies": {
+		"jango-web": "^0.4.2"
+	},
+	"devDependencies": {
+		"@types/node": "^22.20.8",
+		"typescript": "^5.9.3"
+	}
+}

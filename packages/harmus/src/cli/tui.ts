@@ -11,7 +11,7 @@ export function cmdTui(args: string[]): Promise<number> {
 	if (!tui) {
 		console.error(
 			`${red("harmus:")} the OpenTUI interface binary \`harmus-tui\` was not found.\n` +
-				`  install it:  curl -fsSL https://harmus.dev/install.sh | sh\n` +
+				`  install it:  curl -fsSL https://harmus.sh/install.sh | sh\n` +
 				`  build it:    cargo build --release -p harmus-tui (requires the OpenTUI native library — see docs/architecture.md)\n` +
 				`  meanwhile:   harmus ask "..."  works without the TUI`,
 		);

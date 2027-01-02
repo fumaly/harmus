@@ -1,6 +1,6 @@
 # Harmus installer for Windows.
 #
-#   irm https://raw.githubusercontent.com/fumaly/harmus/main/install.ps1 | iex
+#   irm https://harmus.sh/install.ps1 | iex
 #
 # Installs the official `harmus-v<version>-windows-x64.zip` release archive into
 # %LOCALAPPDATA%\Harmus (or $env:HARMUS_HOME): the `harmus` launcher, the Rust
@@ -43,7 +43,7 @@ if (-not $Version) {
 }
 
 if ($Source) {
-    Die 'the source build path is not implemented for Windows; install WSL and use install.sh, or read docs/installation.md'
+    Die 'the source build path is not implemented for Windows; install WSL and use install.sh, or read docs/install.md'
 }
 
 $asset = "harmus-v$Version-windows-x64.zip"

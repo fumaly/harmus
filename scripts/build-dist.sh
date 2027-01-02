@@ -20,6 +20,7 @@
 #   lib/harmus.js               bundled CLI (run by the bundled Bun)
 #   lib/bun                     bundled Bun runtime
 #   lib/sdk/                    @fumaly/harmus-plugin-sdk sources
+#   share/web/                  the web app served by harmus connect
 #   share/completions/          bash, zsh, fish completions
 #   share/licenses/             license notices (Harmus + OpenTUI)
 #   VERSION, harmus-manifest.json, README.md, CHANGELOG.md, LICENSE
@@ -107,6 +108,15 @@ echo "==> bundling the CLI (bun build --target=bun)"
 command -v bun >/dev/null 2>&1 || { echo "bun is required to bundle the CLI" >&2; exit 2; }
 bun build packages/harmus/src/bin.ts --target=bun --outfile "$STAGE/lib/harmus.js" >/dev/null
 
+echo "==> web app"
+if [ -d apps/web/dist/deploy/static ]; then
+        mkdir -p "$STAGE/share/web"
+        cp -R apps/web/dist/deploy/static/. "$STAGE/share/web/"
+else
+        echo "    apps/web/dist/deploy/static is missing: harmus connect will serve the fallback page." >&2
+        echo "    build it first:  cd apps/web && bun install && bun run build" >&2
+fi
+
 echo "==> bundling the plugin SDK"
 cp packages/harmus-plugin-sdk/package.json "$STAGE/lib/sdk/package.json"
 cp -R packages/harmus-plugin-sdk/src "$STAGE/lib/sdk/src"
@@ -168,7 +178,7 @@ manifest = {
     "os": "$(uname -s | tr '[:upper:]' '[:lower:]')",
     "arch": "$(uname -m)",
     "builtAt": "$BUILT_AT",
-    "layout": "bin/harmus, bin/harmus-core, bin/harmus-tui, lib/harmus.js, lib/bun, lib/sdk, share/completions, share/licenses",
+    "layout": "bin/harmus, bin/harmus-core, bin/harmus-tui, lib/harmus.js, lib/bun, lib/sdk, share/web, share/completions, share/licenses",
     "binaryVersions": {"core": "$CORE_VERSION"},
     "bunVersion": "$(python3 -c "import json;print(json.load(open('scripts/bun-runtime.json'))['version'])")",
     "provenance": {"source": "https://github.com/fumaly/harmus", "workflow": ".github/workflows/release.yml"},
