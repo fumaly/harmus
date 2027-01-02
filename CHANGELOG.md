@@ -6,6 +6,25 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- CI builds the desktop app on Linux, macOS, and Windows, runs its tests, and
+  renders one headless frame on Linux, so a Rune API change fails on the pull
+  request. The crate's transcript parsing and streaming now have unit tests.
+- `apps/web/vercel.json` deploys the web app to Vercel with `jango build
+  --target vercel`; CI runs the same command.
+
+### Fixed
+
+- `cargo test --locked` failed on a stale `crates/Cargo.lock`, and `cargo fmt
+  --check` and clippy failed on `harmus-tui`. `scripts/sync-version.mjs` now
+  also propagates `VERSION` to `harmus-launcher`, `apps/web`, and
+  `apps/desktop`, and `scripts/check-version.sh` reads both lock files and both
+  apps, so that drift fails with a clear message instead.
+- The desktop app compiles against its pinned Rune revision again: theme
+  tokens come from `tok::Theme`, `TextEdit.text` is a field, press handlers
+  take only the state, and a row field no longer shadows the `text` builder.
+
 ## [1.1.2] - 2027-01-02
 
 The web app, the desktop app, and `harmus connect`.

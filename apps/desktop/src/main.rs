@@ -18,8 +18,8 @@ use std::time::Duration;
 use rune::rune_json::{self, Value, json};
 use rune::tok::{accent, radius, type_};
 use rune::{
-	App, AppHandle, AppSpec, Color, Cursor, Cx, El, FileDialogOptions, ScrollSpec, TextEdit,
-	Theme, Tx, col, el, row, text, text_input, tok,
+	App, AppHandle, AppSpec, Color, Cursor, Cx, El, FileDialogOptions, ScrollSpec, TextEdit, Tx,
+	col, el, row, text, text_input, tok,
 };
 use tungstenite::{Error as WsError, Message, connect, stream::MaybeTlsStream};
 
@@ -78,9 +78,18 @@ struct Approval {
 #[derive(Clone, Debug)]
 enum Row {
 	/// Text from the user or the assistant; `streaming` while deltas arrive.
-	Text { user: bool, text: String, streaming: bool },
+	Text {
+		user: bool,
+		text: String,
+		streaming: bool,
+	},
 	/// A tool call: its name, its input, and its output once it finished.
-	Tool { name: String, input: String, output: Option<String>, error: bool },
+	Tool {
+		name: String,
+		input: String,
+		output: Option<String>,
+		error: bool,
+	},
 	/// A notice, verification result, or error.
 	Info { text: String, error: bool },
 }
@@ -102,7 +111,6 @@ enum Pending {
 	/// `session.resume` or `session.create`; the queued message goes out next.
 	Start,
 	Send,
-	Forget,
 }
 
 struct State {
@@ -219,10 +227,18 @@ impl State {
 				}
 			});
 			let report = rune_json::parse_owned(&first).ok();
-			let port = report.as_ref().and_then(|r| r.get("port")).and_then(Value::as_u64);
-			let token = report.as_ref().and_then(|r| r.get("token")).and_then(Value::as_str);
+			let port = report
+				.as_ref()
+				.and_then(|r| r.get("port"))
+				.and_then(Value::as_u64);
+			let token = report
+				.as_ref()
+				.and_then(|r| r.get("token"))
+				.and_then(Value::as_str);
 			match (port, token) {
-				(Some(port), Some(token)) => serve_socket(handle, generation, port, token.to_string()),
+				(Some(port), Some(token)) => {
+					serve_socket(handle, generation, port, token.to_string())
+				}
 				_ => handle.update_if(move |s: &mut State, _| {
 					if s.generation != generation {
 						return false;
@@ -292,11 +308,14 @@ impl State {
 				let Some(active) = &mut self.active else {
 					return;
 				};
-				let session_id = message.get("sessionId").and_then(Value::as_str).unwrap_or("");
-				if active.live_id.as_deref() == Some(session_id) {
-					if let Some(event) = message.get("event") {
-						apply_event(active, event);
-					}
+				let session_id = message
+					.get("sessionId")
+					.and_then(Value::as_str)
+					.unwrap_or("");
+				if active.live_id.as_deref() == Some(session_id)
+					&& let Some(event) = message.get("event")
+				{
+					apply_event(active, event);
 				}
 			}
 			Some("approval") => {
@@ -348,7 +367,11 @@ impl State {
 			Pending::List => self.sessions = parse_sessions(result),
 			Pending::Open(session) => {
 				let messages = result.and_then(|r| r.get("messages"));
-				self.active = Some(Active { rows: parse_transcript(messages), session: Some(session), live_id: None });
+				self.active = Some(Active {
+					rows: parse_transcript(messages),
+					session: Some(session),
+					live_id: None,
+				});
 				self.error = None;
 			}
 			Pending::Start => {
@@ -378,7 +401,6 @@ impl State {
 				}
 				self.request("session.list", json!({}), Pending::List);
 			}
-			Pending::Forget => self.request("session.list", json!({}), Pending::List),
 		}
 	}
 
@@ -388,11 +410,19 @@ impl State {
 		let Some(session) = self.sessions.get(index).cloned() else {
 			return;
 		};
-		self.request("session.load", json!({ "path": &session.path }), Pending::Open(session));
+		self.request(
+			"session.load",
+			json!({ "path": &session.path }),
+			Pending::Open(session),
+		);
 	}
 
 	fn new_session(&mut self) {
-		self.active = Some(Active { session: None, rows: Vec::new(), live_id: None });
+		self.active = Some(Active {
+			session: None,
+			rows: Vec::new(),
+			live_id: None,
+		});
 		self.error = None;
 	}
 
@@ -407,7 +437,7 @@ impl State {
 
 	/// Send the draft as the next user message.
 	fn submit(&mut self) {
-		let text = self.draft.text().trim().to_string();
+		let text = self.draft.text.trim().to_string();
 		if text.is_empty() || self.running || self.status != Status::Online {
 			return;
 		}
@@ -415,8 +445,16 @@ impl State {
 		let Some(active) = &mut self.active else {
 			return;
 		};
-		active.rows.push(Row::Text { user: true, text: text.clone(), streaming: false });
-		active.rows.push(Row::Text { user: false, text: String::new(), streaming: true });
+		active.rows.push(Row::Text {
+			user: true,
+			text: text.clone(),
+			streaming: false,
+		});
+		active.rows.push(Row::Text {
+			user: false,
+			text: String::new(),
+			streaming: true,
+		});
 		self.running = true;
 		self.error = None;
 		// Decide the route while `active` is borrowed, then act on `self`.
@@ -434,23 +472,36 @@ impl State {
 			Route::Live(live_id) => self.send(&live_id, &text),
 			Route::Resume(id, cwd) => {
 				self.queued = Some(text);
-				self.request("session.resume", json!({ "id": &id, "cwd": &cwd }), Pending::Start);
+				self.request(
+					"session.resume",
+					json!({ "id": &id, "cwd": &cwd }),
+					Pending::Start,
+				);
 			}
 			Route::Create => {
 				self.queued = Some(text);
-				self.request("session.create", json!({ "cwd": &self.cwd_string() }), Pending::Start);
+				self.request(
+					"session.create",
+					json!({ "cwd": &self.cwd_string() }),
+					Pending::Start,
+				);
 			}
 		}
 	}
 
 	fn answer(&mut self, approved: bool) {
 		if let Some(approval) = self.approvals.first() {
-			self.send_frame(json!({ "type": "approval", "id": &approval.id, "approved": approved }));
+			self.send_frame(
+				json!({ "type": "approval", "id": &approval.id, "approved": approved }),
+			);
 		}
 	}
 
 	fn pick_folder(&mut self, tx: &mut Tx) {
-		let options = FileDialogOptions { title: "Open a folder".into(), ..Default::default() };
+		let options = FileDialogOptions {
+			title: "Open a folder".into(),
+			..Default::default()
+		};
 		tx.open_folder(options, |s: &mut State, result, _| match result {
 			Ok(Some(path)) => s.restart_in(path),
 			Ok(None) => {}
@@ -558,7 +609,10 @@ fn parse_sessions(result: Option<&Value>) -> Vec<Session> {
 				name: text_field(item, "name"),
 				preview: text_field(item, "preview").unwrap_or_default(),
 				model: text_field(item, "model").unwrap_or_default(),
-				messages: item.get("message_count").and_then(Value::as_u64).unwrap_or(0),
+				messages: item
+					.get("message_count")
+					.and_then(Value::as_u64)
+					.unwrap_or(0),
 			})
 		})
 		.collect()
@@ -578,10 +632,18 @@ fn parse_transcript(result: Option<&Value>) -> Vec<Row> {
 		};
 		for block in blocks {
 			match &block {
-				Value::String(text) => rows.push(Row::Text { user, text: text.clone(), streaming: false }),
+				Value::String(text) => rows.push(Row::Text {
+					user,
+					text: text.clone(),
+					streaming: false,
+				}),
 				Value::Object(_) => {
 					if let Some(text) = block.get("text").and_then(Value::as_str) {
-						rows.push(Row::Text { user, text: text.to_string(), streaming: false });
+						rows.push(Row::Text {
+							user,
+							text: text.to_string(),
+							streaming: false,
+						});
 					} else if let Some(name) = block.get("name").and_then(Value::as_str) {
 						rows.push(Row::Tool {
 							name: name.to_string(),
@@ -590,7 +652,12 @@ fn parse_transcript(result: Option<&Value>) -> Vec<Row> {
 							error: false,
 						});
 					} else if let Some(content) = block.get("content") {
-						rows.push(Row::Tool { name: "result".into(), input: String::new(), output: Some(pretty(content)), error: false });
+						rows.push(Row::Tool {
+							name: "result".into(),
+							input: String::new(),
+							output: Some(pretty(content)),
+							error: false,
+						});
 					}
 				}
 				_ => {}
@@ -610,8 +677,16 @@ fn apply_event(active: &mut Active, event: &Value) {
 		"text_delta" => {
 			let delta = event.get("text").and_then(Value::as_str).unwrap_or("");
 			match active.rows.last_mut() {
-				Some(Row::Text { user: false, text: buffer, .. }) => buffer.push_str(delta),
-				_ => active.rows.push(Row::Text { user: false, text: delta.to_string(), streaming: true }),
+				Some(Row::Text {
+					user: false,
+					text: buffer,
+					..
+				}) => buffer.push_str(delta),
+				_ => active.rows.push(Row::Text {
+					user: false,
+					text: delta.to_string(),
+					streaming: true,
+				}),
 			}
 		}
 		"tool_start" => active.rows.push(Row::Tool {
@@ -621,17 +696,30 @@ fn apply_event(active: &mut Active, event: &Value) {
 			error: false,
 		}),
 		"tool_end" => {
-			let open = active.rows.iter().rposition(|row| matches!(row, Row::Tool { output: None, .. }));
-			if let Some(Row::Tool { output, error, .. }) = open.map(|index| &mut active.rows[index]) {
+			let open = active
+				.rows
+				.iter()
+				.rposition(|row| matches!(row, Row::Tool { output: None, .. }));
+			if let Some(Row::Tool { output, error, .. }) = open.map(|index| &mut active.rows[index])
+			{
 				*output = Some(text_field(event, "output").unwrap_or_default());
 				*error = event.get("error").and_then(Value::as_bool) == Some(true);
 			}
 		}
-		"notice" => active.rows.push(Row::Info { text: text_field(event, "text").unwrap_or_default(), error: false }),
+		"notice" => active.rows.push(Row::Info {
+			text: text_field(event, "text").unwrap_or_default(),
+			error: false,
+		}),
 		"verification" => {
 			let ok = event.get("ok").and_then(Value::as_bool) == Some(true);
 			let skipped = event.get("skipped").and_then(Value::as_bool) == Some(true);
-			let mark = if ok { "✓ " } else if skipped { "· " } else { "✗ " };
+			let mark = if ok {
+				"✓ "
+			} else if skipped {
+				"· "
+			} else {
+				"✗ "
+			};
 			active.rows.push(Row::Info {
 				text: format!("{mark}{}", text_field(event, "summary").unwrap_or_default()),
 				error: !ok && !skipped,
@@ -639,7 +727,10 @@ fn apply_event(active: &mut Active, event: &Value) {
 		}
 		"compaction" => {
 			let removed = event.get("removed").and_then(Value::as_u64).unwrap_or(0);
-			active.rows.push(Row::Info { text: format!("compacted {removed} message(s)"), error: false });
+			active.rows.push(Row::Info {
+				text: format!("compacted {removed} message(s)"),
+				error: false,
+			});
 		}
 		_ => {}
 	}
@@ -651,24 +742,34 @@ fn finish_streaming(active: &mut Active, text: &str) {
 			*streaming = false;
 		}
 	}
-	if !text.is_empty() {
-		if let Some(Row::Text { user: false, text: buffer, .. }) = active.rows.last_mut() {
-			if buffer.is_empty() {
-				*buffer = text.to_string();
-			}
-		}
+	if !text.is_empty()
+		&& let Some(Row::Text {
+			user: false,
+			text: buffer,
+			..
+		}) = active.rows.last_mut()
+		&& buffer.is_empty()
+	{
+		*buffer = text.to_string();
 	}
 }
 
 // ---------------------------------------------------------------------------
 // View
 
-fn button(key: &'static str, label: &'static str, primary: bool, t: &Theme) -> El {
+fn button(key: &'static str, label: &'static str, primary: bool, t: &tok::Theme) -> El {
 	let accent = accent(0, true);
-	let (fill, hover, press, ink) =
-		if primary { (accent, accent.brightness(1.08), accent.brightness(0.92), t.bg) } else { (t.bg, t.hover, t.press, t.text) };
-	el()
-		.key(key)
+	let (fill, hover, press, ink) = if primary {
+		(
+			accent,
+			accent.brightness(1.08),
+			accent.brightness(0.92),
+			t.bg,
+		)
+	} else {
+		(t.bg, t.hover, t.press, t.text)
+	};
+	el().key(key)
 		.role("button")
 		.label(label)
 		.focusable(true)
@@ -694,8 +795,7 @@ fn view(s: &State, _cx: &mut Cx<State>) -> El {
 	// Left: the sessions.
 	let mut list = col().key("sessions").w_full().gap(4.0).px(8.0);
 	list = list.child(
-		el()
-			.key("new-session")
+		el().key("new-session")
 			.role("button")
 			.label("New session")
 			.focusable(true)
@@ -706,8 +806,12 @@ fn view(s: &State, _cx: &mut Cx<State>) -> El {
 			.radius(radius::SM)
 			.hover_fill(t.hover)
 			.press_fill(t.press)
-			.on_press(|s: &mut State, _| s.new_session())
-			.child(text("＋ New session").font(type_::BODY).color(t.text_secondary)),
+			.on_press(|s: &mut State| s.new_session())
+			.child(
+				text("＋ New session")
+					.font(type_::BODY)
+					.color(t.text_secondary),
+			),
 	);
 	for (index, session) in s.sessions.iter().enumerate() {
 		let selected = s
@@ -716,7 +820,11 @@ fn view(s: &State, _cx: &mut Cx<State>) -> El {
 			.and_then(|active| active.session.as_ref())
 			.is_some_and(|open| open.id == session.id);
 		let title = session.name.clone().unwrap_or_else(|| {
-			if session.preview.is_empty() { "(untitled)".to_string() } else { session.preview.clone() }
+			if session.preview.is_empty() {
+				"(untitled)".to_string()
+			} else {
+				session.preview.clone()
+			}
 		});
 		list = list.child(
 			col()
@@ -732,7 +840,7 @@ fn view(s: &State, _cx: &mut Cx<State>) -> El {
 				.fill(if selected { t.hover } else { t.bg })
 				.hover_fill(t.hover)
 				.press_fill(t.press)
-				.on_press(move |s: &mut State, _| s.open(index))
+				.on_press(move |s: &mut State| s.open(index))
 				.child(text(title).font(type_::BODY).color(t.text))
 				.child(
 					text(format!("{} messages · {}", session.messages, session.model))
@@ -747,7 +855,15 @@ fn view(s: &State, _cx: &mut Cx<State>) -> El {
 		.h_full()
 		.min_h(0.0)
 		.border(1.0, t.separator)
-		.child(row().w_full().gap(10.0).center_y().px(14.0).py(14.0).child(text("Harmus").font(type_::TITLE).color(t.text)))
+		.child(
+			row()
+				.w_full()
+				.gap(10.0)
+				.center_y()
+				.px(14.0)
+				.py(14.0)
+				.child(text("Harmus").font(type_::TITLE).color(t.text)),
+		)
 		.child(
 			row().w_full().px(14.0).py(8.0).child(
 				text(format!("{} · {}", folder_name(&s.cwd), s.info))
@@ -758,10 +874,19 @@ fn view(s: &State, _cx: &mut Cx<State>) -> El {
 		)
 		.child(
 			row().w_full().px(14.0).py(8.0).child(
-				button("open-folder", "Open folder…", false, &t).on_press(|s: &mut State, tx: &mut Tx| s.pick_folder(tx)),
+				button("open-folder", "Open folder…", false, &t)
+					.on_press(|s: &mut State, tx: &mut Tx| s.pick_folder(tx)),
 			),
 		)
-		.child(col().key("session-list").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(list));
+		.child(
+			col()
+				.key("session-list")
+				.w_full()
+				.grow(1.0)
+				.min_h(0.0)
+				.scroll(ScrollSpec::default())
+				.child(list),
+		);
 
 	// Right: error, approval, transcript, composer.
 	let mut main = col().key("main").w_full().h_full().min_h(0.0);
@@ -775,9 +900,19 @@ fn view(s: &State, _cx: &mut Cx<State>) -> El {
 				.w_full()
 				.px(16.0)
 				.py(10.0)
-				.fill(Color { r: 0.16, g: 0.0, b: 0.0, a: 1.0 })
-				.on_press(|s: &mut State, _| s.error = None)
-				.child(text(error.clone()).font(type_::BODY).color(Color { r: 1.0, g: 0.7, b: 0.7, a: 1.0 })),
+				.fill(Color {
+					r: 0.16,
+					g: 0.0,
+					b: 0.0,
+					a: 1.0,
+				})
+				.on_press(|s: &mut State| s.error = None)
+				.child(text(error.clone()).font(type_::BODY).color(Color {
+					r: 1.0,
+					g: 0.7,
+					b: 0.7,
+					a: 1.0,
+				})),
 		);
 	}
 	if let Some(approval) = s.approvals.first() {
@@ -789,38 +924,82 @@ fn view(s: &State, _cx: &mut Cx<State>) -> El {
 				.center_y()
 				.px(16.0)
 				.py(10.0)
-				.fill(Color { r: 0.11, g: 0.11, b: 0.0, a: 1.0 })
+				.fill(Color {
+					r: 0.11,
+					g: 0.11,
+					b: 0.0,
+					a: 1.0,
+				})
 				.child(
 					col()
 						.grow(1.0)
 						.min_w(0.0)
-						.child(text(format!("Run this command? ({}) {}", approval.detail, approval.reason)).font(type_::BODY).color(t.text))
-						.child(text(approval.command.clone()).font(type_::MONO_CAPTION).color(t.text_secondary).wrap()),
+						.child(
+							text(format!(
+								"Run this command? ({}) {}",
+								approval.detail, approval.reason
+							))
+							.font(type_::BODY)
+							.color(t.text),
+						)
+						.child(
+							text(approval.command.clone())
+								.font(type_::MONO_CAPTION)
+								.color(t.text_secondary)
+								.wrap(),
+						),
 				)
-				.child(button("allow", "Allow", true, &t).on_press(|s: &mut State, _| s.answer(true)))
-				.child(button("deny", "Deny", false, &t).on_press(|s: &mut State, _| s.answer(false))),
+				.child(button("allow", "Allow", true, &t).on_press(|s: &mut State| s.answer(true)))
+				.child(button("deny", "Deny", false, &t).on_press(|s: &mut State| s.answer(false))),
 		);
 	}
 
-	let mut transcript = col().key("transcript-rows").w_full().gap(12.0).px(24.0).py(20.0);
+	let mut transcript = col()
+		.key("transcript-rows")
+		.w_full()
+		.gap(12.0)
+		.px(24.0)
+		.py(20.0);
 	match &s.active {
-		None => transcript = transcript.child(text("Open a session on the left, or start a new one.").font(type_::BODY).color(t.text_secondary)),
+		None => {
+			transcript = transcript.child(
+				text("Open a session on the left, or start a new one.")
+					.font(type_::BODY)
+					.color(t.text_secondary),
+			)
+		}
 		Some(active) if active.rows.is_empty() => {
-			transcript = transcript.child(text("Nothing here yet. Describe a task below.").font(type_::BODY).color(t.text_secondary))
+			transcript = transcript.child(
+				text("Nothing here yet. Describe a task below.")
+					.font(type_::BODY)
+					.color(t.text_secondary),
+			)
 		}
 		Some(active) => {
 			for (index, row) in active.rows.iter().enumerate() {
 				transcript = transcript.child(match row {
-					Row::Text { user, text, streaming } => {
-						let label = if text.is_empty() && *streaming { "…".to_string() } else { text.clone() };
-						el()
-							.key(format!("row-{index}"))
+					Row::Text {
+						user,
+						text: body,
+						streaming,
+					} => {
+						let label = if body.is_empty() && *streaming {
+							"…".to_string()
+						} else {
+							body.clone()
+						};
+						el().key(format!("row-{index}"))
 							.padding(8.0)
 							.radius(radius::MD)
 							.fill(if *user { t.hover } else { t.bg })
 							.child(text(label).font(type_::BODY).color(t.text).wrap())
 					}
-					Row::Tool { name, input, output, error } => {
+					Row::Tool {
+						name,
+						input,
+						output,
+						error,
+					} => {
 						let mut tool = col()
 							.key(format!("row-{index}"))
 							.w_full()
@@ -832,15 +1011,25 @@ fn view(s: &State, _cx: &mut Cx<State>) -> El {
 									.color(if *error { t.text } else { t.text_secondary }),
 							);
 						if !input.is_empty() {
-							tool = tool.child(text(input.clone()).font(type_::MONO_CAPTION).color(t.text_secondary).wrap());
+							tool = tool.child(
+								text(input.clone())
+									.font(type_::MONO_CAPTION)
+									.color(t.text_secondary)
+									.wrap(),
+							);
 						}
 						if let Some(output) = output {
-							tool = tool.child(text(output.clone()).font(type_::MONO_CAPTION).color(t.text_secondary).wrap());
+							tool = tool.child(
+								text(output.clone())
+									.font(type_::MONO_CAPTION)
+									.color(t.text_secondary)
+									.wrap(),
+							);
 						}
 						tool
 					}
-					Row::Info { text, error } => {
-						text(format!("{}{text}", if *error { "✗ " } else { "· " }))
+					Row::Info { text: line, error } => {
+						text(format!("{}{line}", if *error { "✗ " } else { "· " }))
 							.key(format!("row-{index}"))
 							.font(type_::LABEL)
 							.color(t.text_secondary)
@@ -860,7 +1049,11 @@ fn view(s: &State, _cx: &mut Cx<State>) -> El {
 			.child(transcript),
 	);
 
-	let placeholder = if s.active.as_ref().is_some_and(|active| active.session.is_some()) {
+	let placeholder = if s
+		.active
+		.as_ref()
+		.is_some_and(|active| active.session.is_some())
+	{
 		"Continue this session"
 	} else {
 		"Describe a task"
@@ -891,7 +1084,13 @@ fn view(s: &State, _cx: &mut Cx<State>) -> El {
 			.on_submit(|s: &mut State, _| s.submit()),
 	);
 	composer = composer.child(
-		button("send", if s.running { "Working…" } else { "Send" }, true, &t).on_press(|s: &mut State, _| s.submit()),
+		button(
+			"send",
+			if s.running { "Working…" } else { "Send" },
+			true,
+			&t,
+		)
+		.on_press(|s: &mut State| s.submit()),
 	);
 	main = main.child(composer);
 
@@ -904,11 +1103,14 @@ fn view(s: &State, _cx: &mut Cx<State>) -> El {
 		.child(col().w_full().grow(1.0).min_w(0.0).h_full().child(main))
 }
 
-fn status_view(s: &State, t: &Theme) -> El {
+fn status_view(s: &State, t: &tok::Theme) -> El {
 	let (title, detail) = match (&s.status, &s.error) {
 		(Status::Offline, Some(error)) => ("Cannot start", error.clone()),
 		(_, Some(error)) => ("Starting…", error.clone()),
-		_ => ("Starting…", format!("Waiting for `{CLI} connect` in {}", s.cwd.display())),
+		_ => (
+			"Starting…",
+			format!("Waiting for `{CLI} connect` in {}", s.cwd.display()),
+		),
 	};
 	col()
 		.key("status")
@@ -919,21 +1121,209 @@ fn status_view(s: &State, t: &Theme) -> El {
 		.fill(t.bg)
 		.child(text("Harmus").font(type_::TITLE).color(t.text))
 		.child(text(title).font(type_::BODY).color(t.text_secondary))
-		.child(text(detail).font(type_::MONO_CAPTION).color(t.text_secondary).wrap())
+		.child(
+			text(detail)
+				.font(type_::MONO_CAPTION)
+				.color(t.text_secondary)
+				.wrap(),
+		)
 		.child(
 			row()
 				.w_full()
 				.center()
 				.gap(8.0)
-				.child(button("retry", "Retry", true, t).on_press(|s: &mut State, _| s.start_server()))
-				.child(button("open-folder", "Open folder…", false, t).on_press(|s: &mut State, tx: &mut Tx| s.pick_folder(tx))),
+				.child(button("retry", "Retry", true, t).on_press(|s: &mut State| s.start_server()))
+				.child(
+					button("open-folder", "Open folder…", false, t)
+						.on_press(|s: &mut State, tx: &mut Tx| s.pick_folder(tx)),
+				),
 		)
-		.child(text(format!("The desktop app needs Harmus 1.1.2 or newer: {INSTALL}")).font(type_::LABEL).color(t.text_secondary))
+		.child(
+			text(format!(
+				"The desktop app needs Harmus 1.1.2 or newer: {INSTALL}"
+			))
+			.font(type_::LABEL)
+			.color(t.text_secondary),
+		)
 }
 
 fn folder_name(path: &std::path::Path) -> String {
-	path
-		.file_name()
+	path.file_name()
 		.map(|name| name.to_string_lossy().into_owned())
 		.unwrap_or_else(|| path.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn empty_active() -> Active {
+		Active {
+			session: None,
+			rows: Vec::new(),
+			live_id: None,
+		}
+	}
+
+	#[test]
+	fn parse_sessions_keeps_items_that_have_an_id() {
+		let value = json!({ "sessions": [
+{ "id": "s1", "path": "/p", "name": "First", "message_count": 3 },
+{ "path": "/p" }
+] });
+		let sessions = parse_sessions(Some(&value));
+		assert_eq!(sessions.len(), 1);
+		assert_eq!(sessions[0].id, "s1");
+		assert_eq!(sessions[0].messages, 3);
+		assert!(parse_sessions(None).is_empty());
+	}
+
+	#[test]
+	fn parse_transcript_turns_blocks_into_rows() {
+		let value = json!({ "messages": [
+{ "role": "user", "content": "do it" },
+{ "role": "assistant", "content": [
+{ "text": "on it" },
+{ "name": "bash", "input": { "command": "ls" } },
+{ "content": "output" }
+] }
+] });
+		let rows = parse_transcript(Some(&value));
+		assert_eq!(rows.len(), 4);
+		match &rows[0] {
+			Row::Text {
+				user: true,
+				text,
+				streaming,
+			} => {
+				assert_eq!(text, "do it");
+				assert!(!streaming);
+			}
+			other => panic!("expected a user row, got {other:?}"),
+		}
+		match &rows[1] {
+			Row::Text {
+				user: false, text, ..
+			} => assert_eq!(text, "on it"),
+			other => panic!("expected an assistant row, got {other:?}"),
+		}
+		match &rows[2] {
+			Row::Tool {
+				name,
+				input,
+				output,
+				..
+			} => {
+				assert_eq!(name, "bash");
+				assert!(input.contains("ls"));
+				assert!(output.is_none());
+			}
+			other => panic!("expected a tool row, got {other:?}"),
+		}
+		match &rows[3] {
+			Row::Tool { name, output, .. } => {
+				assert_eq!(name, "result");
+				assert!(
+					output
+						.as_deref()
+						.is_some_and(|text| text.contains("output"))
+				);
+			}
+			other => panic!("expected a result row, got {other:?}"),
+		}
+	}
+
+	#[test]
+	fn text_deltas_append_to_the_streaming_row_only() {
+		let mut active = empty_active();
+		active.rows.push(Row::Text {
+			user: true,
+			text: "hi".into(),
+			streaming: false,
+		});
+		apply_event(&mut active, &json!({ "type": "text_delta", "text": "he" }));
+		apply_event(&mut active, &json!({ "type": "text_delta", "text": "llo" }));
+		assert_eq!(active.rows.len(), 2);
+		match &active.rows[0] {
+			Row::Text {
+				user: true, text, ..
+			} => assert_eq!(text, "hi"),
+			other => panic!("the user row changed: {other:?}"),
+		}
+		match &active.rows[1] {
+			Row::Text {
+				user: false,
+				text,
+				streaming,
+			} => {
+				assert_eq!(text, "hello");
+				assert!(streaming);
+			}
+			other => panic!("expected the reply row, got {other:?}"),
+		}
+	}
+
+	#[test]
+	fn tool_end_fills_the_last_open_call() {
+		let mut active = empty_active();
+		apply_event(
+			&mut active,
+			&json!({ "type": "tool_start", "name": "bash", "input": { "command": "ls" } }),
+		);
+		apply_event(
+			&mut active,
+			&json!({ "type": "tool_end", "output": "done", "error": true }),
+		);
+		match &active.rows[0] {
+			Row::Tool { output, error, .. } => {
+				assert_eq!(output.as_deref(), Some("done"));
+				assert!(error);
+			}
+			other => panic!("expected a tool row, got {other:?}"),
+		}
+	}
+
+	#[test]
+	fn finish_streaming_keeps_the_reply_it_is_given() {
+		let mut active = empty_active();
+		active.rows.push(Row::Text {
+			user: false,
+			text: "partial".into(),
+			streaming: false,
+		});
+		finish_streaming(&mut active, "final");
+		match &active.rows[0] {
+			Row::Text { text, .. } => assert_eq!(text, "partial"),
+			other => panic!("expected a reply row, got {other:?}"),
+		}
+
+		let mut empty = empty_active();
+		empty.rows.push(Row::Text {
+			user: false,
+			text: "partial".into(),
+			streaming: true,
+		});
+		finish_streaming(&mut empty, "final");
+		match &empty.rows[0] {
+			Row::Text {
+				text, streaming, ..
+			} => {
+				assert_eq!(text, "partial");
+				assert!(!streaming);
+			}
+			other => panic!("expected a reply row, got {other:?}"),
+		}
+
+		let mut blank = empty_active();
+		blank.rows.push(Row::Text {
+			user: false,
+			text: String::new(),
+			streaming: true,
+		});
+		finish_streaming(&mut blank, "final");
+		match &blank.rows[0] {
+			Row::Text { text, .. } => assert_eq!(text, "final"),
+			other => panic!("expected a reply row, got {other:?}"),
+		}
+	}
 }

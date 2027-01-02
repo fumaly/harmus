@@ -18,6 +18,15 @@ cargo run                   # debug build, opens the window
 cargo build --release
 ```
 
+Format and lint the crate with the same gates as CI (`rustfmt.toml` keeps the
+crate's tab indentation):
+
+```sh
+cargo fmt -- --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+```
+
 Linux also needs `libxkbcommon0` and `libwayland-client0`; the folder picker
 uses the XDG desktop portal.
 
@@ -30,6 +39,9 @@ engine and no display:
 cargo run -- --snap out.png --settle       # one PNG of the current scene
 cargo run -- --tree tree.json --settle      # the element tree
 ```
+
+CI renders one frame this way on Linux, so a change that breaks the view fails
+there without a GPU.
 
 ## Layout
 

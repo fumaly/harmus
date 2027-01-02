@@ -59,12 +59,18 @@ export const SDK_VERSION = "${version}";
 update("crates/Cargo.toml", (text) =>
         text.replace(/^version = "[^"]*"$/m, `version = "${version}"`),
 );
-update("crates/Cargo.lock", (text) =>
+const setLockVersion = (text) =>
         text.replace(
-                /(\[\[package\]\]\nname = "harmus-(?:core|tui)"\nversion = )"[^"]*"/g,
+                /(\[\[package\]\]\nname = "harmus-(?:core|launcher|tui|desktop)"\nversion = )"[^"]*"/g,
                 `$1"${version}"`,
-        ),
+        );
+
+update("crates/Cargo.lock", setLockVersion);
+update("apps/desktop/Cargo.lock", setLockVersion);
+update("apps/desktop/Cargo.toml", (text) =>
+        text.replace(/^version = "[^"]*"$/m, `version = "${version}"`),
 );
+update("apps/web/package.json", setJsonVersion);
 update("flake.nix", (text) =>
         /^\s*version = "[^"]*";$/m.test(text)
                 ? text.replace(/^(\s*)version = "[^"]*";$/m, `$1version = "${version}";`)

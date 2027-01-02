@@ -27,7 +27,10 @@ check() {
 check "crates/Cargo.toml [workspace.package]" \
         "$(awk -F'"' '/^version = / { print $2; exit }' crates/Cargo.toml)"
 
-for pkg in packages/harmus/package.json packages/harmus-plugin-sdk/package.json; do
+check "apps/desktop/Cargo.toml [package]" \
+        "$(awk -F'"' '/^version = / { print $2; exit }' apps/desktop/Cargo.toml)"
+
+for pkg in packages/harmus/package.json packages/harmus-plugin-sdk/package.json apps/web/package.json; do
         check "$pkg" "$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['version'])" "$pkg")"
 done
 
@@ -39,6 +42,19 @@ check "packages/harmus-plugin-sdk/src/version.ts" \
 
 check "packages/harmus/package.json SDK dependency" \
         "$(python3 -c "import json;print(json.load(open('packages/harmus/package.json'))['dependencies']['@fumaly/harmus-plugin-sdk'])" | sed 's/^workspace://')"
+
+# A lock file that disagrees with the manifests makes `cargo test --locked`
+# fail in CI, so check the local packages in the locks here first.
+for lock in crates/Cargo.lock apps/desktop/Cargo.lock; do
+        while IFS=$'\t' read -r name version; do
+                check "$lock $name" "$version"
+        done < <(awk '
+                        /^\[\[package\]\]/ { name = "" }
+                        /^name = / { name = $3; gsub(/"/, "", name) }
+                        /^version = / { version = $3; gsub(/"/, "", version)
+                                if (name ~ /^harmus/) print name "\t" version }
+                ' "$lock")
+done
 
 # crates/harmus-core reports crate::VERSION from env!("CARGO_PKG_VERSION"), which
 # Cargo takes from the workspace manifest, so it follows automatically.

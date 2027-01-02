@@ -1714,7 +1714,8 @@ fn stop_connect_server() -> bool {
 /// link. The CLI does the serving; the TUI only keeps its stdin open.
 fn start_connect_server(cx: &mut Cx<'_>, st: &AppState) {
     if connect_slot().is_some() {
-        st.ui.error("the connect server is already running; /connect stop stops it".to_string());
+        st.ui
+            .error("the connect server is already running; /connect stop stops it".to_string());
         return;
     }
     let cli = std::env::var("HARMUS_CLI").unwrap_or_else(|_| "harmus".to_string());
@@ -1735,7 +1736,8 @@ fn start_connect_server(cx: &mut Cx<'_>, st: &AppState) {
         }
     };
     let Some(stdout) = child.stdout.take() else {
-        st.ui.error("cannot read from the connect server".to_string());
+        st.ui
+            .error("cannot read from the connect server".to_string());
         return;
     };
     if let Some(stderr) = child.stderr.take() {
@@ -1761,7 +1763,9 @@ fn start_connect_server(cx: &mut Cx<'_>, st: &AppState) {
                 value["appUrl"].as_str().unwrap_or("?"),
                 value["localUrl"].as_str().unwrap_or("?")
             ),
-            Err(_) => format!("the connect server did not report a link; try `harmus connect` in a shell"),
+            Err(_) => {
+                "the connect server did not report a link; try `harmus connect` in a shell".to_string()
+            }
         };
         let _ = tx.send(UiMsg::Notice(message));
         for line in lines {
