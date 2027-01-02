@@ -225,13 +225,19 @@ const PERMISSIONS: &[&str] = &["read", "write", "bash", "network", "git", "deleg
 /// Discover project and global skills. Project skills shadow global skills
 /// with the same name.
 pub fn discover(root: &Path) -> SkillCatalog {
+    discover_with_global(root, &crate::util::global_agent_dir().join("skills"))
+}
+
+/// `discover`, reading global skills from `global_dir`. Tests pass a temporary
+/// directory: `HARMUS_HOME` is process-wide and the test binary runs in
+/// parallel, so a test that set it would change what every other test sees.
+fn discover_with_global(root: &Path, global_dir: &Path) -> SkillCatalog {
     let mut catalog = SkillCatalog::default();
     let project_dir = root.join(crate::AGENT_DIR).join("skills");
-    let global_dir = crate::util::global_agent_dir().join("skills");
 
     let mut global: Vec<(PathBuf, String)> = Vec::new();
     collect(
-        &global_dir,
+        global_dir,
         SkillScope::Global,
         &mut global,
         &mut catalog.issues,
@@ -732,6 +738,12 @@ mod tests {
         dir
     }
 
+    /// A catalog that reads global skills from a directory that does not exist,
+    /// so the assertions see only what the test wrote.
+    fn catalog_for(root: &Path) -> SkillCatalog {
+        discover_with_global(root, &root.join("global-skills"))
+    }
+
     fn write_skill(root: &Path, name: &str, text: &str) -> PathBuf {
         let path = root.join(".harmus/skills").join(format!("{name}.md"));
         std::fs::write(&path, text).unwrap();
@@ -747,7 +759,7 @@ mod tests {
             "---\nname: rust-build\ndescription: Build and test Rust changes\nversion: 1.0.0\napplies_to: rust\nrequires: cargo\ntools: bash, read\npermissions: read, bash\n---\n\nRun cargo test.\n",
         );
         write_skill(&root, "plain", "# Plain\n\nDo the thing carefully.\n");
-        let catalog = discover(&root);
+        let catalog = catalog_for(&root);
         assert_eq!(catalog.skills.len(), 2, "{:?}", catalog.issues);
         let rust = catalog.find("rust-build").unwrap();
         assert_eq!(rust.version, "1.0.0");
@@ -768,7 +780,7 @@ mod tests {
             "bad",
             "---\nname: bad\ndescription: bad skill\npermissions: root\ntools: sudo\n---\n\nbody\n",
         );
-        let catalog = discover(&root);
+        let catalog = catalog_for(&root);
         assert!(catalog.errors() >= 2, "{:?}", catalog.issues);
         let skill = catalog.find("bad").unwrap();
         assert!(activation_blocker(skill).is_some());
@@ -783,7 +795,7 @@ mod tests {
             "future",
             "---\nname: future\ndescription: future skill\nmin_harmus: 99.0.0\n---\n\nbody\n",
         );
-        let catalog = discover(&root);
+        let catalog = catalog_for(&root);
         let skill = catalog.find("future").unwrap();
         let blocker = activation_blocker(skill).unwrap();
         assert!(blocker.contains("requires Harmus 99.0.0"), "{blocker}");
@@ -798,7 +810,7 @@ mod tests {
             "leaky",
             "---\nname: leaky\ndescription: leaks\n---\n\nexport TOKEN=sk-abcdefghijklmnopqrstuvwx\n",
         );
-        let catalog = discover(&root);
+        let catalog = catalog_for(&root);
         assert!(catalog
             .issues
             .iter()
@@ -818,13 +830,13 @@ mod tests {
         assert!(error.contains("never overwrite"), "{error}");
 
         let path = propose(&root, "New Skill", "Generated procedure", "1. do it").unwrap();
-        let catalog = discover(&root);
+        let catalog = catalog_for(&root);
         let skill = catalog.find("new-skill").unwrap();
         assert_eq!(skill.status, SkillStatus::Proposed);
         assert!(activate(&catalog, "new-skill").is_err());
 
         set_status(&root, "new-skill", SkillStatus::Active).unwrap();
-        let catalog = discover(&root);
+        let catalog = catalog_for(&root);
         assert!(activate(&catalog, "new-skill").unwrap().contains("do it"));
         assert!(path.exists());
         std::fs::remove_dir_all(&root).unwrap();
@@ -845,13 +857,7 @@ mod tests {
             "shared",
             "---\nname: shared\ndescription: project copy\n---\n\nbody\n",
         );
-        let previous = std::env::var_os("HARMUS_HOME");
-        std::env::set_var("HARMUS_HOME", &home);
-        let catalog = discover(&root);
-        match previous {
-            Some(value) => std::env::set_var("HARMUS_HOME", value),
-            None => std::env::remove_var("HARMUS_HOME"),
-        }
+        let catalog = discover_with_global(&root, &home.join(".harmus/skills"));
         assert_eq!(catalog.find("shared").unwrap().description, "project copy");
         assert!(catalog
             .issues
@@ -868,7 +874,7 @@ mod tests {
             "needs",
             "---\nname: needs\ndescription: needs a tool\nrequires: definitely-not-a-real-command\n---\n\nbody\n",
         );
-        let catalog = discover(&root);
+        let catalog = catalog_for(&root);
         let text = activate(&catalog, "needs").unwrap();
         assert!(text.contains("not available"), "{text}");
         std::fs::remove_dir_all(&root).unwrap();
@@ -1138,6 +1144,11 @@ mod quality_tests {
         dir
     }
 
+    /// Like `tests::catalog_for`: never reads the machine's own `~/.harmus/skills`.
+    fn catalog_for(root: &Path) -> SkillCatalog {
+        discover_with_global(root, &root.join("global-skills"))
+    }
+
     fn write_skill(root: &Path, name: &str, header: &str) {
         std::fs::write(
             root.join(".harmus/skills").join(format!("{name}.md")),
@@ -1160,7 +1171,7 @@ mod quality_tests {
             "missing-dep",
             "description: broken\ndependencies: [nope]",
         );
-        let catalog = discover(&root);
+        let catalog = catalog_for(&root);
         let issues = validate_catalog(&catalog);
         assert!(
             issues
@@ -1171,7 +1182,7 @@ mod quality_tests {
 
         write_skill(&root, "a", "description: a\ndependencies: [b]");
         write_skill(&root, "b", "description: b\ndependencies: [a]");
-        let catalog = discover(&root);
+        let catalog = catalog_for(&root);
         let issues = validate_catalog(&catalog);
         assert!(
             issues.iter().any(|issue| issue.message.contains("cycle")),
@@ -1193,7 +1204,7 @@ mod quality_tests {
             "---\nname: rust-proposed\ndescription: rust tests draft\nstatus: proposed\ntags: [rust]\n---\n",
         )
         .unwrap();
-        let catalog = discover(&root);
+        let catalog = catalog_for(&root);
         let recommendations = recommend(&catalog, "add a rust test for the parser", 5);
         assert_eq!(recommendations.len(), 1, "{recommendations:?}");
         assert_eq!(recommendations[0].name, "rust-testing");

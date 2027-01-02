@@ -16,6 +16,12 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `skills::tests::project_skill_shadows_global_skill` set `HARMUS_HOME` while
+  other tests were running. The test binary is parallel and the variable is
+  process-wide, so a neighbouring test could discover that temporary home's
+  global skill and count three skills instead of two. `discover` now takes the
+  global directory as an argument, and the tests pass a temporary one instead
+  of changing the environment.
 - The release workflow failed at `build windows-x64`: every build job ran the
   web app's `jango build`, and jango-web 0.4.2 validates its own output with
   `path.includes("/client/")`, which never matches a Windows path. The web app
