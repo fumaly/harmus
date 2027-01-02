@@ -61,7 +61,9 @@ notifications and approval requests. The protocol is defined in
 The web app is built with Jango into `share/web/` in the Harmus archive, and
 `harmus connect` serves it from there. If it is missing (a source build
 without `cd apps/web && bun run build`), the local URL shows a page with the
-hosted link instead.
+hosted link instead. app.harmus.sh is the same `apps/web` directory deployed
+on Vercel: `apps/web/vercel.json` builds it with `jango build --target
+vercel`, which writes the Build Output API directory Vercel serves.
 
 ## Desktop app
 

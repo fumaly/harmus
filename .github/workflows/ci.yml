@@ -1,7 +1,8 @@
 name: ci
 
 # Every gate the release workflow runs before it publishes, on every change, so
-# a broken main is caught before a tag is cut.
+# a broken main is caught before a tag is cut. The desktop job builds the app
+# the release does not ship.
 on:
   push:
     branches: [main]
@@ -24,6 +25,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_TOOLCHAIN: "1.88.0"
+  # apps/desktop/rust-toolchain.toml pins the same release for local builds.
+  DESKTOP_RUST_TOOLCHAIN: "1.99.1"
 
 jobs:
   checks:
@@ -78,8 +81,69 @@ jobs:
       - name: Web app
         run: cd apps/web && bun install --frozen-lockfile && bun run build
 
+      - name: Web app for Vercel
+        # Same command vercel.json puts in the project's Build Command, so a
+        # change that breaks the deployment fails here first.
+        run: cd apps/web && bunx jango build --target vercel
+
       - name: Version single source of truth
         run: bash scripts/check-version.sh
+
+  desktop:
+    name: desktop ${{ matrix.target }}
+    # apps/desktop is its own crate (not in the crates/ workspace) and pins its
+    # own toolchain, so it gets its own matrix: the app is a native window and
+    # only compiles on the platform it is built for.
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: linux-x64
+          - runner: macos-latest
+            target: macos-arm64
+          - runner: windows-2022
+            target: windows-x64
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.DESKTOP_RUST_TOOLCHAIN }}
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/desktop/target
+          key: ${{ runner.os }}-desktop-cargo-${{ hashFiles('apps/desktop/Cargo.lock') }}
+
+      - name: Format
+        run: cargo fmt -- --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --locked
+
+      - name: Headless render
+        # Rune draws the real layout off-screen, so this runs the app's view
+        # path without a display or a GPU.
+        if: matrix.target == 'linux-x64'
+        run: |
+          ./target/debug/harmus-desktop --snap desktop.png --settle
+          test -s desktop.png
 
   distribution:
     name: distribution scripts

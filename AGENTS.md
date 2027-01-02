@@ -36,6 +36,8 @@ cd crates && cargo build
 | Build the web app | `cd apps/web && bun install && bun run build` |
 | Test Rust | `cd crates && cargo test` |
 | Format and lint Rust | `cd crates && cargo fmt --all && cargo clippy --all-targets -- -D warnings` |
+| Build the desktop app | `cd apps/desktop && cargo build` (its own crate and toolchain: Rust 1.99.1) |
+| Check the desktop app | `cd apps/desktop && cargo fmt -- --check && cargo clippy --all-targets -- -D warnings` |
 | Run without installing | `bun packages/harmus/src/bin.ts ask "<task>" --model mock/echo` |
 | Try the web app | `bun packages/harmus/src/bin.ts connect --no-open` |
 
@@ -47,6 +49,9 @@ network.
 - Rust: return `Result` in library code; keep provider logic in the provider
   modules; never hold a session lock across provider or tool I/O; the TUI event
   loop stays non-blocking (workers send `UiMsg` over the channel).
+- `apps/desktop` is not a member of the `crates/` workspace and pins its own
+  toolchain (`rust-toolchain.toml`) and formatting (`rustfmt.toml`, tabs). Run
+  cargo for it from `apps/desktop`, never `--all` from `crates`.
 - TypeScript: strict typing, no `any`; keep the plugin SDK's public API small.
 - When a JSON-RPC message changes, update the Rust core, `CoreBridge`, and the
   web app's `client` together.
