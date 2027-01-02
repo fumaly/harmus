@@ -78,6 +78,23 @@ jobs:
       - name: Version single source of truth
         run: bash scripts/check-version.sh
 
+      - name: Web app
+        # Built once here instead of in every build job: jango-web 0.4.2 checks
+        # its own output with `path.includes("/client/")`, and on Windows
+        # path.relative returns backslashes, so a good build fails with "no
+        # client JavaScript was emitted". The files are identical everywhere.
+        run: cd apps/web && bun install --frozen-lockfile && bun run build
+
+      - name: Package the web app
+        run: tar -czf web-dist.tar.gz -C apps/web/dist deploy
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web-dist.tar.gz
+          retention-days: 3
+          if-no-files-found: error
+
   verify-nix:
     name: verify nix flake
     needs: verify-sources
@@ -157,9 +174,18 @@ jobs:
         shell: bash
         run: bun install --frozen-lockfile
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: .
+
       - name: Web app
         shell: bash
-        run: cd apps/web && bun install --frozen-lockfile && bun run build
+        run: |
+          set -eu
+          mkdir -p apps/web/dist
+          tar -xzf web-dist.tar.gz -C apps/web/dist
+          test -f apps/web/dist/deploy/static/index.html
 
       - name: Fetch the OpenTUI native library
         shell: bash

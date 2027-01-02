@@ -16,6 +16,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The release workflow failed at `build windows-x64`: every build job ran the
+  web app's `jango build`, and jango-web 0.4.2 validates its own output with
+  `path.includes("/client/")`, which never matches a Windows path. The web app
+  is now built once in `verify sources` and unpacked by each build job, and the
+  archive build fails if it is missing instead of warning.
 - `cargo test --locked` failed on a stale `crates/Cargo.lock`, and `cargo fmt
   --check` and clippy failed on `harmus-tui`. `scripts/sync-version.mjs` now
   also propagates `VERSION` to `harmus-launcher`, `apps/web`, and

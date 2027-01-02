@@ -113,8 +113,10 @@ if [ -d apps/web/dist/deploy/static ]; then
         mkdir -p "$STAGE/share/web"
         cp -R apps/web/dist/deploy/static/. "$STAGE/share/web/"
 else
-        echo "    apps/web/dist/deploy/static is missing: harmus connect will serve the fallback page." >&2
-        echo "    build it first:  cd apps/web && bun install && bun run build" >&2
+        echo "apps/web/dist/deploy/static is missing: the archive would ship without" >&2
+        echo "the web app, so harmus connect would serve the fallback page." >&2
+        echo "build it first:  cd apps/web && bun install && bun run build" >&2
+        exit 1
 fi
 
 echo "==> bundling the plugin SDK"
